@@ -24,7 +24,10 @@ namespace CarryOnEditor
         readonly LinkLabel originalLink = new LinkLabel();
         readonly LinkLabel hideLink = new LinkLabel();
         readonly RoundPanel warnPanel = new RoundPanel();
-        readonly LinkLabel warnText = new LinkLabel();
+        readonly Panel warnRows = new Panel();
+        readonly Timer warnSoon = new Timer { Interval = 700 };
+        string warnKey = "";
+        List<Names.Flag> flags = new List<Names.Flag>();
         readonly RoundPanel findBar = new RoundPanel();
         readonly TextBox findBox = new TextBox();
         readonly Label findMsg = new Label();
@@ -120,10 +123,14 @@ namespace CarryOnEditor
             notePanel.Controls.Add(noteText); notePanel.Controls.Add(noteHead);
 
             warnPanel.Dock = DockStyle.Top; warnPanel.Radius = 16; warnPanel.Border = Color.FromArgb(248, 190, 190); warnPanel.BackColor = Look.Warn; warnPanel.Padding = new Padding(22, 12, 22, 12); warnPanel.Visible = false;
-            warnText.Dock = DockStyle.Fill; warnText.Font = new Font("Segoe UI Semibold", 16f); warnText.ForeColor = Color.FromArgb(127, 29, 29);
-            warnText.LinkColor = Look.Accent; warnText.ActiveLinkColor = Look.Accent;
-            warnText.LinkClicked += (o, e) => FindName((string)e.Link.LinkData);
-            warnPanel.Controls.Add(warnText);
+            var warnHead = new Panel { Dock = DockStyle.Top, Height = 54, BackColor = Look.Warn };
+            var warnTitle = new Label { Text = "Check these names", Dock = DockStyle.Left, AutoSize = true, Font = new Font("Segoe UI Semibold", 20f), ForeColor = Color.FromArgb(127, 29, 29), Padding = new Padding(0, 4, 0, 0) };
+            var allFine = Look.MakeButton("They all look fine", "", 220); allFine.Font = Look.Small; allFine.Height = 46; allFine.Dock = DockStyle.Right;
+            allFine.Click += (o, e) => NamesAllFine();
+            warnHead.Controls.Add(warnTitle); warnHead.Controls.Add(allFine);
+            warnRows.Dock = DockStyle.Fill; warnRows.AutoScroll = true; warnRows.BackColor = Look.Warn;
+            warnPanel.Controls.Add(warnRows); warnPanel.Controls.Add(warnHead);
+            warnSoon.Tick += (o, e) => { warnSoon.Stop(); UpdateWarnings(); };
             var gap1 = new Panel { Dock = DockStyle.Top, Height = 12 };
             var gap2 = new Panel { Dock = DockStyle.Top, Height = 12 };
 
@@ -209,18 +216,20 @@ namespace CarryOnEditor
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
         }
 
+        void SizeWarnings()
+        {
+            if (!warnPanel.Visible) return;
+            warnPanel.Height = 54 + Math.Min(flags.Count, 3) * RowHeight + warnPanel.Padding.Vertical + 4;
+        }
+
         void SizeNote()
         {
-            if (!notePanel.Visible) return;
+            if (!notePanel.Visible) { SizeWarnings(); return; }
             int w = Math.Max(200, main.ClientSize.Width - main.Padding.Horizontal - notePanel.Padding.Horizontal);
             var h = TextRenderer.MeasureText(noteText.Text, noteText.Font, new Size(w, 0), TextFormatFlags.WordBreak).Height + 10;
             noteText.Height = Math.Min(h, 260);
             notePanel.Height = noteText.Height + 46 + notePanel.Padding.Vertical;
-            if (warnPanel.Visible)
-            {
-                var wh = TextRenderer.MeasureText(warnText.Text, warnText.Font, new Size(w, 0), TextFormatFlags.WordBreak).Height + 10;
-                warnPanel.Height = wh + warnPanel.Padding.Vertical;
-            }
+            SizeWarnings();
         }
 
         // -------------------------------------------------------------- startup and timer
@@ -343,8 +352,7 @@ namespace CarryOnEditor
             showNoteLink.Visible = noteWanted && !settings.ShowChangeNote;
             noteText.Text = a.EditSummary;
             originalLink.Text = showingOriginal ? "Back to the edited version" : "See my original";
-            warnPanel.Visible = edited && a.NameWarning.Length > 0;
-            SetWarning(a.NameWarning);
+            warnKey = null; UpdateWarnings();
             SizeNote();
 
             sendBtn.Visible = a.Status != "Queued";
@@ -380,6 +388,7 @@ namespace CarryOnEditor
             if (loading || currentId == null) return;
             barWords.Text = App.WordCount(editor.Text) + " words";
             dirty = true; saveSoon.Stop(); saveSoon.Start();
+            warnSoon.Stop(); warnSoon.Start();
             var a = Current();
             if (a != null && (a.Status == "Edited" || a.Status == "Published") && !showingOriginal)
             {
@@ -593,15 +602,107 @@ namespace CarryOnEditor
             return true;
         }
 
-        void SetWarning(string names)
+        const int RowHeight = 112;
+
+        // The names box: one row for each name the editor's version doesn't have the way he wrote it.
+        void UpdateWarnings()
         {
-            var list = (names ?? "").Split(new[] { ", " }, StringSplitOptions.RemoveEmptyEntries);
-            var lead = "Check these names (click one to find it): ";
-            var text = lead + string.Join(", ", list) + ". The editor's version doesn't have them exactly the way you wrote them.";
-            warnText.Text = text;
-            warnText.Links.Clear();
-            int at = lead.Length;
-            foreach (var n in list) { warnText.Links.Add(at, n.Length, n); at += n.Length + 2; }
+            var a = Current();
+            var list = (a == null || a.Status == "Queued" || showingOriginal) ? new List<Names.Flag>() : Names.Check(a, App.Unix(editor.Text));
+            var key = string.Join("|", list.Select(f => f.Mine + "=" + f.Theirs));
+            bool show = list.Count > 0;
+            if (key == warnKey && warnPanel.Visible == show) return;
+            warnKey = key; flags = list;
+            warnRows.SuspendLayout();
+            foreach (Control c in warnRows.Controls.Cast<Control>().ToList()) { warnRows.Controls.Remove(c); c.Dispose(); }
+            for (int i = list.Count - 1; i >= 0; i--) warnRows.Controls.Add(MakeNameRow(list[i]));
+            warnRows.ResumeLayout();
+            warnPanel.Visible = show;
+            SizeNote();
+        }
+
+        Control MakeNameRow(Names.Flag f)
+        {
+            var row = new Panel { Dock = DockStyle.Top, Height = RowHeight, BackColor = Look.Warn };
+            var said = new LinkLabel { Location = new Point(0, 6), AutoSize = true, Font = new Font("Segoe UI", 17f), ForeColor = Look.Text, LinkColor = Look.Accent, ActiveLinkColor = Look.Accent, LinkBehavior = LinkBehavior.HoverUnderline };
+            string text;
+            if (f.Theirs.Length > 0)
+            {
+                text = $"You wrote {f.Mine}. The editor has {f.Theirs}.";
+                said.Text = text;
+                said.Links.Add(text.IndexOf(f.Theirs, 10 + f.Mine.Length, StringComparison.Ordinal), f.Theirs.Length, f.Theirs);
+            }
+            else
+            {
+                text = $"You wrote {f.Mine}. The editor's version doesn't have it.";
+                said.Text = text; said.Links.Clear();
+            }
+            said.LinkClicked += (o, e) => FindName((string)e.Link.LinkData);
+            var buttons = new FlowLayoutPanel { Location = new Point(0, 48), Size = new Size(1400, 56), WrapContents = false, BackColor = Look.Warn };
+            if (f.Theirs.Length > 0)
+            {
+                var mine = Look.MakeButton("Use mine", "primary", 150); mine.Font = Look.Small; mine.Height = 46; mine.Click += (o, e) => NameUseMine(f);
+                buttons.Controls.Add(mine);
+            }
+            var right = Look.MakeButton(f.Theirs.Length > 0 ? "Editor's is right" : "That's fine", "", 150); right.Font = Look.Small; right.Height = 46; right.Click += (o, e) => NameIsFine(f);
+            var add = Look.MakeButton("Add mine to my names list", "", 150); add.Font = Look.Small; add.Height = 46; add.Click += (o, e) => NameAddToList(f);
+            buttons.Controls.Add(right); buttons.Controls.Add(add);
+            foreach (Control c in buttons.Controls) c.Margin = new Padding(0, 0, 12, 0);
+            row.Controls.Add(said); row.Controls.Add(buttons);
+            return row;
+        }
+
+        // Saves text into whichever version is showing, without turning an edited article back into a draft.
+        void ReplaceShown(string text)
+        {
+            if (currentId == null) return;
+            SaveCurrent();
+            Store.Update(currentId, x =>
+            {
+                if (x.Status == "Queued") return;
+                if (x.Status == "Edited" || (x.Status == "Published" && x.EditedText.Length > 0)) x.EditedText = text; else x.Text = text;
+            });
+            int caret = editor.CaretIndex;
+            loading = true; editor.Text = App.Windows(text); loading = false; dirty = false;
+            editor.CaretIndex = Math.Min(caret, editor.Text.Length);
+            barWords.Text = App.WordCount(editor.Text) + " words";
+        }
+
+        void NameUseMine(Names.Flag f)
+        {
+            if (showingOriginal) ToggleOriginal();
+            var before = App.Unix(editor.Text);
+            var after = Names.UseMine(before, f.Mine, f.Theirs);
+            if (after == before) { Dialogs.Info(this, $"I couldn't find \"{f.Theirs}\" to change. You can fix it by hand in the article."); return; }
+            ReplaceShown(after);
+            barMsg.Text = $"Changed \"{f.Theirs}\" back to \"{f.Mine}\".";
+            warnKey = null; UpdateWarnings();
+        }
+
+        void NameIsFine(Names.Flag f)
+        {
+            if (currentId == null) return;
+            Store.Update(currentId, x => { if (x.NamesOk == null) x.NamesOk = new List<string>(); if (!x.NamesOk.Contains(f.Mine)) x.NamesOk.Add(f.Mine); });
+            warnKey = null; UpdateWarnings();
+        }
+
+        void NameAddToList(Names.Flag f)
+        {
+            try { Names.AddToList(f.Mine); } catch (Exception ex) { Dialogs.Info(this, "I couldn't save your names list: " + ex.Message); return; }
+            if (f.Theirs.Length > 0) { NameUseMine(f); barMsg.Text = $"Added \"{f.Mine}\" to your names list and put it back in the article."; }
+            else
+            {
+                barMsg.Text = $"Added \"{f.Mine}\" to your names list.";
+                Dialogs.Info(this, $"\"{f.Mine}\" is on your names list now, so the editor will spell it your way next time. This version left it out, so click See my original if you want to copy it back in.");
+            }
+        }
+
+        void NamesAllFine()
+        {
+            if (currentId == null || flags.Count == 0) return;
+            var all = flags.Select(f => f.Mine).ToList();
+            Store.Update(currentId, x => { if (x.NamesOk == null) x.NamesOk = new List<string>(); foreach (var n in all) if (!x.NamesOk.Contains(n)) x.NamesOk.Add(n); });
+            warnKey = null; UpdateWarnings();
         }
 
         // Jumps to where a name is in the edited text, or to its closest match if the editor changed it.

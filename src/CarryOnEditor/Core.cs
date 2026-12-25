@@ -273,6 +273,8 @@ namespace CarryOnEditor
         public string EditedText { get; set; } = "";
         public string EditSummary { get; set; } = "";
         public string NameWarning { get; set; } = "";
+        public string NameSource { get; set; } = "";       // the text the editor got last time, to compare names against
+        public List<string> NamesOk { get; set; } = new List<string>();   // flagged names the writer said are fine
         public string Status { get; set; } = "Draft";
         public string Created { get; set; } = "";
         public string Modified { get; set; } = "";

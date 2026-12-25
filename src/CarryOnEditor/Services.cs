@@ -73,6 +73,17 @@ namespace CarryOnEditor
             "I","I'm","I'd","I've","I'll","The","A","An","And","But","So","Then","When","We","He","She","It","They","My","Our","His","Her","Their","That","This","There","Well","Now","If","In","On","At","Of","To","For","With","After","Before","As","Or","Not","No","Yes","Good","Carry","Friends"
         };
 
+        // Capitalized words that aren't people or places: months, days, holidays and the like.
+        static readonly HashSet<string> NotNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "January","February","March","April","May","June","July","August","September","October","November","December",
+            "Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday",
+            "Christmas","Xmas","Easter","Thanksgiving","Halloween","New","Year","Year's","Years","Eve","Day","Night","Morning","Independence",
+            "Labor","Memorial","Veterans","Valentine's","Valentine","Mother's","Father's","Mother","Father","Mom","Dad","Mama","Daddy","Momma",
+            "Grandma","Grandpa","Granny","Papa","God","God's","Lord","Lord's","Heaven","Bible","Scripture","Amen","Sir","Ma'am","Miss","Mister",
+            "Spring","Summer","Fall","Autumn","Winter","American","Americans","Southern","Northern","English","Okay","OK","TV"
+        };
+
         public static HashSet<string> Find(string text)
         {
             var set = new HashSet<string>(StringComparer.Ordinal);
@@ -97,6 +108,7 @@ namespace CarryOnEditor
                 bool sentenceStart = before.Length == 0 || before.EndsWith("\n") || ".!?:".IndexOf(before[before.Length - 1]) >= 0;
                 if (sentenceStart && words.Count == 1 && name == m.Value && !name.Contains("'")) continue;
                 if (words.Count > 4) continue;   // a long run of capitals is a headline, not a name
+                if (words.All(w => NotNames.Contains(w.Trim('\'', '\u2019')) || NotNames.Contains(w.Replace('\u2019', '\'')))) continue;
                 set.Add(name.Replace('\u2019', '\''));
             }
         }
@@ -105,7 +117,99 @@ namespace CarryOnEditor
         public static List<string> Changed(string mine, string edited)
         {
             var e = App.Unix(edited).Replace('\u2019', '\'');
-            return Find(mine).Where(n => e.IndexOf(n, StringComparison.Ordinal) < 0).OrderBy(n => n).ToList();
+            return Find(mine).Where(n => !Has(e, n)).OrderBy(n => n).ToList();
+        }
+
+        // The name as whole words, so "Crow" isn't found inside "Crowe".
+        static bool Has(string text, string name) =>
+            Regex.IsMatch(text, @"(?<![A-Za-z])" + Regex.Escape(name) + @"(?![A-Za-z])");
+
+        public class Flag
+        {
+            public string Mine;     // how the writer spelled it
+            public string Theirs;   // what the editor's version has instead ("" if nothing close)
+        }
+
+        static string Norm(string t) => Regex.Replace((t ?? "").ToLowerInvariant().Replace("\u2019", "").Replace("'", "").Replace(".", ""), @"\s+", " ").Trim();
+
+        static int Distance(string a, string b)
+        {
+            var d = new int[a.Length + 1, b.Length + 1];
+            for (int i = 0; i <= a.Length; i++) d[i, 0] = i;
+            for (int j = 0; j <= b.Length; j++) d[0, j] = j;
+            for (int i = 1; i <= a.Length; i++)
+                for (int j = 1; j <= b.Length; j++)
+                    d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+            return d[a.Length, b.Length];
+        }
+
+        static readonly Regex CapRun = new Regex(@"(?:(?:Dr|Mr|Mrs|Ms|St|Mt)\.[ \t])?[A-Z][A-Za-z\-]+(?:['\u2019]s)?(?:[ \t]+(?:of[ \t]+|the[ \t]+)?[A-Z][A-Za-z\-]+(?:['\u2019]s)?)*", RegexOptions.Compiled);
+
+        // The closest capitalized words in the edit to a name the writer used, or "" if nothing is close.
+        public static string Closest(string name, string edited)
+        {
+            var target = Norm(name); int want = name.Split(' ').Length;
+            string best = ""; double bestScore = 0;
+            foreach (Match m in CapRun.Matches(App.Unix(edited ?? "")))
+            {
+                var words = m.Value.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                for (int i = 0; i < words.Length; i++)
+                    for (int len = 1; len <= Math.Min(4, words.Length - i); len++)
+                    {
+                        if (Math.Abs(len - want) > 1) continue;
+                        var cand = string.Join(" ", words, i, len);
+                        var c = Norm(cand);
+                        if (c.Length == 0) continue;
+                        double score = 1.0 - (double)Distance(target, c) / Math.Max(target.Length, c.Length);
+                        if (c.StartsWith(target) || target.StartsWith(c)) score = Math.Max(score, 0.7);
+                        if (score > bestScore) { bestScore = score; best = cand; }
+                    }
+            }
+            return bestScore >= 0.6 ? best.Replace('\u2019', '\'') : "";
+        }
+
+        // What to show in the names box: names the writer used that the current text doesn't have exactly,
+        // leaving out ones he said are fine and ones the editor changed to match his Names list.
+        public static List<Flag> Check(Article a, string current)
+        {
+            var flags = new List<Flag>();
+            var ok = new HashSet<string>(a.NamesOk ?? new List<string>(), StringComparer.Ordinal);
+            var known = new HashSet<string>(List().Select(Norm2), StringComparer.Ordinal);
+            IEnumerable<string> missing;
+            if (!string.IsNullOrEmpty(a.NameSource)) missing = Changed(a.NameSource, current);
+            else
+            {
+                var cur = App.Unix(current ?? "").Replace('\u2019', '\'');
+                missing = (a.NameWarning ?? "").Split(new[] { ", " }, StringSplitOptions.RemoveEmptyEntries).Where(n => !Has(cur, n));
+            }
+            foreach (var n in missing)
+            {
+                if (ok.Contains(n)) continue;
+                var theirs = Closest(n, current);
+                if (theirs.Length > 0 && known.Contains(Norm2(theirs)) && !known.Contains(Norm2(n))) continue;   // the editor fixed it to match the Names list
+                flags.Add(new Flag { Mine = n, Theirs = theirs });
+            }
+            return flags;
+        }
+
+        static string Norm2(string t) => (t ?? "").Replace('\u2019', '\'').Trim();
+
+        // Puts the writer's spelling back everywhere the editor's spelling is used.
+        public static string UseMine(string text, string mine, string theirs)
+        {
+            if (string.IsNullOrEmpty(theirs)) return text;
+            var rx = new Regex(@"(?<![A-Za-z'\u2019])" + Regex.Escape(theirs).Replace("'", "['\u2019]") + @"(?![A-Za-z])");
+            return rx.Replace(text, mine);
+        }
+
+        // Adds a spelling to the writer's own Names list (starting from the default list if he has none yet).
+        public static void AddToList(string name)
+        {
+            var names = List();
+            if (names.Any(n => Norm2(n) == Norm2(name))) return;
+            names.Add(name);
+            Directory.CreateDirectory(App.SettingsDir);
+            App.WriteTextAtomic(App.NamesPath, App.Windows(string.Join("\n", names) + "\n"));
         }
     }
 
@@ -486,6 +590,7 @@ namespace CarryOnEditor
                             if (x.Status != "Queued" || x.Text != sent) return;   // the writer took it back or changed it meanwhile
                             x.Status = "Edited"; x.EditedText = r.Edited; x.EditSummary = r.Note; x.EditedAt = App.NowText(); x.LastError = ""; x.Rounds++;
                             x.NameWarning = changedNames.Count > 0 ? string.Join(", ", changedNames) : "";
+                            x.NameSource = sent;
                         });
                         any = true;
                         continue;
