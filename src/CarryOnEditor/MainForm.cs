@@ -142,7 +142,7 @@ namespace CarryOnEditor
             KeyPreview = true;
 
             actions.Dock = DockStyle.Bottom; actions.Height = 84; actions.Padding = new Padding(0, 20, 0, 0); actions.WrapContents = false;
-            sendBtn = Look.MakeButton("Send to editor", "primary"); sendBtn.Click += (o, e) => SendToEditor();
+            sendBtn = Look.MakeButton("Polish It", "primary"); sendBtn.Click += (o, e) => SendToEditor();
             publishBtn = Look.MakeButton("Publish", "publish"); publishBtn.Click += (o, e) => PublishCurrent();
             takeBackBtn = Look.MakeButton("Take it back"); takeBackBtn.Click += (o, e) => TakeBack();
             wordBtn = Look.MakeButton("Save as Word file"); wordBtn.Click += (o, e) => SaveAsWord();
@@ -300,7 +300,7 @@ namespace CarryOnEditor
                 case "Edited": statusLine.Text = showingOriginal ? "This is what you wrote. Click Back to the edited version to return." : "Edited. This is the editor's version, and you can still change it. When it's ready, click Publish."; break;
                 case "Published": statusLine.Text = "Published " + (App.ParseTime(a.PublishedAt)?.LocalDateTime.ToString("dddd, MMMM d \\a\\t h:mm tt") ?? "") + "."; break;
                 case "Problem": statusLine.Text = "The editor couldn't finish: " + a.LastError; break;
-                default: statusLine.Text = a.Rounds > 0 ? "You changed it since the editor's last look. Click Send to editor to have it look again." : "Saves by itself as you type, with or without the internet."; break;
+                default: statusLine.Text = a.Rounds > 0 ? "You changed it since the editor's last look. Click Polish It to have the editor look again." : "Saves by itself as you type, with or without the internet."; break;
             }
             var noteWanted = edited && a.EditSummary.Length > 0;
             notePanel.Visible = noteWanted && settings.ShowChangeNote;
@@ -311,8 +311,8 @@ namespace CarryOnEditor
             SetWarning(a.NameWarning);
             SizeNote();
 
-            sendBtn.Visible = a.Status == "Draft" || a.Status == "Problem";
-            Look.Retext(sendBtn, a.Status == "Problem" || a.Rounds > 0 ? "Send to editor again" : "Send to editor");
+            sendBtn.Visible = a.Status != "Queued";
+            Look.Retext(sendBtn, "Polish It");
             publishBtn.Visible = a.Status != "Queued";
             Look.Retext(publishBtn, a.Status == "Published" ? "Publish again" : "Publish");
             takeBackBtn.Visible = a.Status == "Queued";
@@ -394,13 +394,23 @@ namespace CarryOnEditor
 
         void SendToEditor()
         {
-            if (!settings.IsSetUp) { Dialogs.Info(this, "First add the free Gemini key in Settings."); OpenSettings(); return; }
+            if (!settings.IsSetUp) { Dialogs.Info(this, "First add the free Gemini key in Settings (the gear at the top right)."); OpenSettings(); return; }
             SaveCurrent();
             var a = Current(); if (a == null) return;
-            if (App.Unix(a.Text).Trim().Length == 0) { Dialogs.Info(this, "This article is empty. Write something first."); return; }
-            Store.Update(a.Id, x => { x.Text = App.Unix(Spacing.Tidy(x.Text)); x.Status = "Queued"; x.QueuedAt = App.NowText(); x.LastError = ""; });
+            if (showingOriginal) { showingOriginal = false; Show(a); }
+            if (App.Unix(a.ShownText).Trim().Length == 0) { Dialogs.Info(this, "This article is empty. Write something first."); return; }
+            Store.Update(a.Id, x =>
+            {
+                if ((x.Status == "Edited" || x.Status == "Published") && x.EditedText.Length > 0)
+                {
+                    // Polishing the editor's version again: it becomes the text that goes.
+                    if (string.IsNullOrEmpty(x.OriginalText)) x.OriginalText = x.Text;
+                    x.Text = x.EditedText;
+                }
+                x.Text = App.Unix(Spacing.Tidy(x.Text)); x.Status = "Queued"; x.QueuedAt = App.NowText(); x.LastError = ""; x.NameWarning = "";
+            });
             Reload(); Show(Current());
-            barMsg.Text = $"\"{a.Title}\" is with the editor.";
+            barMsg.Text = $"\"{a.Title}\" is with the editor for polishing.";
             KickWorker();
         }
 

@@ -2,7 +2,7 @@
 
 A simple Windows writing app for a newspaper columnist, in extra large type. Write each article with or without the internet. Two buttons do the rest:
 
-- **Send to editor:** the article goes to Google's Gemini (free tier) as soon as the laptop is online. When it comes back, the article gets a green check in the list, the edited version shows in the writing box and a note says what the editor changed (the note can be hidden). If any name of a person or place doesn't match what the writer wrote, a red box lists them. Change anything afterwards and the article can go back to the editor for another look. The writer's own first version is always kept: **See my original**.
+- **Polish It:** the article goes to Google's Gemini (free tier) as soon as the laptop is online. When it comes back, the article gets a green check in the list, the edited version shows in the writing box and a note says what the editor changed (the note can be hidden). If any name of a person or place doesn't match what the writer wrote, a red box lists them. Polish It stays available, so the article can go back to the editor for another look any time. The writer's own first version is always kept: **See my original**.
 - **Publish:** emails the article to the publisher as a Word file, with the headline in bold and one empty line between every paragraph. A fuller publishing process can replace this later (`Publisher.Publish` in `Services.cs`).
 
 It's a small compiled program for the .NET Framework 4.8, which comes with Windows 10 and 11. Nothing else to install, and no PowerShell.

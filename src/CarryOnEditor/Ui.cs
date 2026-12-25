@@ -78,7 +78,7 @@ namespace CarryOnEditor
     {
         Bitmap camo;
         public string Title = App.Name;
-        public string Subtitle = "Write it. Send it to the editor. Publish it.";
+        public string Subtitle = "Write it. Polish it. Publish it.";
         static readonly Font TitleFont = new Font("Georgia", 30f, FontStyle.Bold);
         static readonly Font SubFont = new Font("Segoe UI Semibold", 15f);
 

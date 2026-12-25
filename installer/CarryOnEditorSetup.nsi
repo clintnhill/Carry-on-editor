@@ -17,7 +17,7 @@ Unicode true
 !include "FileFunc.nsh"
 
 !define APPNAME "Carry-on Editor"
-!define APPVER "3.0.2"
+!define APPVER "3.0.3"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\CarryOnEditor"
 !define OLDUNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ArticleEditor"
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
@@ -50,7 +50,7 @@ VIAddVersionKey "Comments" "Per-user install. No admin rights. Copies the progra
 !define MUI_WELCOMEFINISHPAGE_BITMAP "welcome.bmp"
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "welcome.bmp"
 !define MUI_WELCOMEPAGE_TITLE "Set up ${APPNAME}"
-!define MUI_WELCOMEPAGE_TEXT "Carry-on Editor is a simple writing app. Write articles with or without the internet. Click Send to editor and Google's free Gemini edits each one for the paper in your own voice. Click Publish to email it to your publisher.$\r$\n$\r$\nAfter it installs, the app asks for a free Gemini key, your name and your publisher's email.$\r$\n$\r$\nClick Next to begin."
+!define MUI_WELCOMEPAGE_TEXT "Carry-on Editor is a simple writing app. Write articles with or without the internet. Click Polish It and Google's free Gemini edits each one for the paper in your own voice. Click Publish to email it to your publisher.$\r$\n$\r$\nAfter it installs, the app asks for a free Gemini key, your name and your publisher's email.$\r$\n$\r$\nClick Next to begin."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "${APPNAME} is ready"
