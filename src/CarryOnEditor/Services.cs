@@ -382,17 +382,36 @@ namespace CarryOnEditor
                             if (!r.send) { try { File.Delete(file); } catch { } return new PublishResult { Done = false, Message = "The email was not sent." }; }
                             subject = r.subject; body = r.body;
                         }
-                        using (var msg = new MailMessage())
-                        using (var att = new Attachment(file))
-                        using (var client = new SmtpClient(s.SmtpHost, s.SmtpPort) { EnableSsl = true, Timeout = 120000, Credentials = new NetworkCredential(s.SmtpUser, App.Unprotect(s.SmtpPassword)) })
+                        // .NET's mail client only speaks STARTTLS (port 587). Port 465 always fails, so use 587 there.
+                        var ports = s.SmtpPort == 465 ? new[] { 587 } : s.SmtpPort == 587 ? new[] { 587 } : new[] { s.SmtpPort, 587 };
+                        Exception last = null;
+                        foreach (var port in ports)
                         {
-                            msg.From = new MailAddress(s.SmtpFrom, s.SenderName);
-                            msg.To.Add(to);
-                            if (s.SmtpBccMe) msg.Bcc.Add(s.SmtpFrom);
-                            msg.Subject = subject; msg.Body = body;
-                            msg.Attachments.Add(att);
-                            try { client.Send(msg); }
-                            catch (Exception ex) { App.Log("SMTP error: " + ex.Message + " " + ex.InnerException?.Message); throw new InvalidOperationException($"The email didn't go through ({ex.InnerException?.Message ?? ex.Message})." + s.HelpLine); }
+                            try
+                            {
+                                using (var msg = new MailMessage())
+                                using (var att = new Attachment(file))
+                                using (var client = new SmtpClient(s.SmtpHost, port) { EnableSsl = true, Timeout = 120000, Credentials = new NetworkCredential(s.SmtpUser, App.Unprotect(s.SmtpPassword)) })
+                                {
+                                    msg.From = new MailAddress(s.SmtpFrom, s.SenderName);
+                                    msg.To.Add(to);
+                                    if (s.SmtpBccMe) msg.Bcc.Add(s.SmtpFrom);
+                                    msg.Subject = subject; msg.Body = body;
+                                    msg.Attachments.Add(att);
+                                    client.Send(msg);
+                                }
+                                last = null;
+                                break;
+                            }
+                            catch (Exception ex) { last = ex; App.Log($"SMTP error on {s.SmtpHost}:{port}: " + ex.Message + " " + ex.InnerException?.Message); }
+                        }
+                        if (last != null)
+                        {
+                            var why = (last.InnerException?.Message ?? last.Message);
+                            var plain = why.IndexOf("5.7", StringComparison.Ordinal) >= 0 || why.IndexOf("auth", StringComparison.OrdinalIgnoreCase) >= 0
+                                ? "The mail server didn't accept the user name or password. Gmail and many others need an app password."
+                                : $"The mail server ({s.SmtpHost}) closed the connection. Check the server name in Settings and use port 587.";
+                            throw new InvalidOperationException("The email didn't go through. " + plain + " Your Word file is saved in Sent copies, so nothing is lost." + s.HelpLine);
                         }
                         App.Log("Emailed " + a.Title + " to " + to);
                         return new PublishResult { Done = true, File = file, Message = "Sent to " + to + "." };
