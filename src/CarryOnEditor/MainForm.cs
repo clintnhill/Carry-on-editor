@@ -24,7 +24,10 @@ namespace CarryOnEditor
         readonly LinkLabel originalLink = new LinkLabel();
         readonly LinkLabel hideLink = new LinkLabel();
         readonly Panel warnPanel = new Panel();
-        readonly Label warnText = new Label();
+        readonly LinkLabel warnText = new LinkLabel();
+        readonly Panel findBar = new Panel();
+        readonly TextBox findBox = new TextBox();
+        readonly Label findMsg = new Label();
         readonly ElementHost host = new ElementHost();
         readonly WpfBox editor = new WpfBox();
         readonly FlowLayoutPanel actions = new FlowLayoutPanel();
@@ -45,7 +48,7 @@ namespace CarryOnEditor
         {
             settings = s; filesToAdd = files ?? new string[0];
             Text = App.Name; Font = Look.Big; BackColor = Color.White; AutoScaleMode = AutoScaleMode.Dpi;
-            Size = new Size(1440, 960); MinimumSize = new Size(1100, 760); StartPosition = FormStartPosition.CenterScreen;
+            Size = new Size(1440, 960); MinimumSize = new Size(1100, 760); StartPosition = FormStartPosition.CenterScreen; WindowState = FormWindowState.Maximized;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             AllowDrop = true;
             Build();
@@ -81,8 +84,8 @@ namespace CarryOnEditor
             var sideButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 140, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, Padding = new Padding(0, 10, 0, 0) };
             var addBtn = Look.MakeButton("Add a Word file", "", 200); addBtn.Click += (o, e) => PickFiles();
             var delBtn = Look.MakeButton("Delete", "", 120); delBtn.Click += (o, e) => DeleteCurrent();
-            var setBtn = Look.MakeButton("Settings", "", 140); setBtn.Click += (o, e) => OpenSettings();
-            sideButtons.Controls.AddRange(new Control[] { addBtn, delBtn, setBtn });
+            sideButtons.Controls.AddRange(new Control[] { addBtn, delBtn });
+            sideButtons.Height = 84;
             foreach (Control c in sideButtons.Controls) c.Margin = new Padding(0, 0, 12, 10);
             side.Controls.Add(list); side.Controls.Add(heading); side.Controls.Add(newBtn); side.Controls.Add(sideButtons);
 
@@ -111,6 +114,8 @@ namespace CarryOnEditor
 
             warnPanel.Dock = DockStyle.Top; warnPanel.BackColor = Look.Warn; warnPanel.Padding = new Padding(22, 12, 22, 12); warnPanel.Visible = false;
             warnText.Dock = DockStyle.Fill; warnText.Font = new Font("Segoe UI Semibold", 16f); warnText.ForeColor = Color.FromArgb(127, 29, 29);
+            warnText.LinkColor = Look.Accent; warnText.ActiveLinkColor = Look.Accent;
+            warnText.LinkClicked += (o, e) => FindName((string)e.Link.LinkData);
             warnPanel.Controls.Add(warnText);
             var gap1 = new Panel { Dock = DockStyle.Top, Height = 12 };
             var gap2 = new Panel { Dock = DockStyle.Top, Height = 12 };
@@ -123,6 +128,18 @@ namespace CarryOnEditor
             editor.TextChanged += (o, e) => OnTyped();
             editor.PreviewKeyDown += EditorKeyDown;
             host.Dock = DockStyle.Fill; host.Child = editor;
+            editor.IsInactiveSelectionHighlightEnabled = true;
+
+            // Find (Ctrl+F)
+            findBar.Dock = DockStyle.Top; findBar.Height = 64; findBar.Visible = false; findBar.BackColor = Look.Side; findBar.Padding = new Padding(12, 10, 12, 10);
+            var findLabel = new Label { Text = "Find:", AutoSize = true, Location = new Point(14, 18) };
+            findBox.Location = new Point(90, 14); findBox.Width = 420;
+            findBox.KeyDown += (o, e) => { if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.F3) { e.SuppressKeyPress = true; FindNext(findBox.Text); } else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; HideFind(); } };
+            var findNext = Look.MakeButton("Find next", "", 140); findNext.Height = 44; findNext.Font = Look.Small; findNext.Location = new Point(524, 10); findNext.Click += (o, e) => FindNext(findBox.Text);
+            var findClose = Look.MakeButton("Close", "", 100); findClose.Height = 44; findClose.Font = Look.Small; findClose.Location = new Point(678, 10); findClose.Click += (o, e) => HideFind();
+            findMsg.AutoSize = true; findMsg.Location = new Point(796, 18); findMsg.ForeColor = Look.Muted;
+            findBar.Controls.AddRange(new Control[] { findLabel, findBox, findNext, findClose, findMsg });
+            KeyPreview = true;
 
             actions.Dock = DockStyle.Bottom; actions.Height = 84; actions.Padding = new Padding(0, 20, 0, 0); actions.WrapContents = false;
             sendBtn = Look.MakeButton("Send to editor", "primary"); sendBtn.Click += (o, e) => SendToEditor();
@@ -131,7 +148,7 @@ namespace CarryOnEditor
             wordBtn = Look.MakeButton("Save as Word file"); wordBtn.Click += (o, e) => SaveAsWord();
             actions.Controls.AddRange(new Control[] { sendBtn, publishBtn, takeBackBtn, wordBtn });
 
-            main.Controls.Add(host); main.Controls.Add(gap2); main.Controls.Add(warnPanel); main.Controls.Add(gap1); main.Controls.Add(notePanel);
+            main.Controls.Add(host); main.Controls.Add(findBar); main.Controls.Add(gap2); main.Controls.Add(warnPanel); main.Controls.Add(gap1); main.Controls.Add(notePanel);
             main.Controls.Add(statusRow); main.Controls.Add(rule); main.Controls.Add(titleBox); main.Controls.Add(actions);
 
             bar.Font = new Font("Segoe UI", 14f); bar.SizingGrip = false;
@@ -139,6 +156,12 @@ namespace CarryOnEditor
             bar.Items.AddRange(new ToolStripItem[] { barMsg, barWords, barOnline });
 
             Controls.Add(main); Controls.Add(side); Controls.Add(bar); Controls.Add(banner);
+            var gear = new Button { Text = "\u2699  Settings", Font = new Font("Segoe UI Symbol", 17f), ForeColor = Color.White, BackColor = Color.FromArgb(20, 36, 24), FlatStyle = FlatStyle.Flat, Size = new Size(200, 60), Cursor = Cursors.Hand, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+            gear.FlatAppearance.BorderColor = Color.FromArgb(128, 135, 88); gear.FlatAppearance.MouseOverBackColor = Color.FromArgb(52, 74, 40);
+            gear.Location = new Point(banner.Width - gear.Width - 24, 22);
+            gear.Click += (o, e) => OpenSettings();
+            banner.Controls.Add(gear);
+            banner.Resize += (o, e) => gear.Location = new Point(banner.Width - gear.Width - 24, 22);
             main.BringToFront();
             main.Resize += (o, e) => SizeNote();
 
@@ -263,6 +286,8 @@ namespace CarryOnEditor
             lastShownStatus = a.Status;
             titleBox.ReadOnly = a.Status == "Queued";
             titleBox.Text = a.Title;
+            titleBox.SelectionStart = 0; titleBox.SelectionLength = 0;
+            BeginInvoke((Action)(() => { titleBox.SelectionStart = 0; titleBox.ScrollToCaret(); }));
             var edited = a.Status == "Edited" || (a.Status == "Published" && a.EditedText.Length > 0);
             editor.Text = showingOriginal ? App.Windows(a.MyOriginal) : App.Windows(a.ShownText);
             editor.IsReadOnly = a.Status == "Queued" || showingOriginal;
@@ -283,7 +308,7 @@ namespace CarryOnEditor
             noteText.Text = a.EditSummary;
             originalLink.Text = showingOriginal ? "Back to the edited version" : "See my original";
             warnPanel.Visible = edited && a.NameWarning.Length > 0;
-            warnText.Text = "Check these names: " + a.NameWarning + ". The editor's version doesn't have them exactly the way you wrote them.";
+            SetWarning(a.NameWarning);
             SizeNote();
 
             sendBtn.Visible = a.Status == "Draft" || a.Status == "Problem";
@@ -299,6 +324,9 @@ namespace CarryOnEditor
 
         void EditorKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
+            var mods = System.Windows.Input.Keyboard.Modifiers;
+            if (e.Key == System.Windows.Input.Key.F && (mods & System.Windows.Input.ModifierKeys.Control) != 0) { e.Handled = true; ShowFind(); return; }
+            if (e.Key == System.Windows.Input.Key.F3) { e.Handled = true; if (findBox.Text.Length > 0) FindNext(findBox.Text); else ShowFind(); return; }
             // Enter starts a new paragraph with an empty line before it. Shift+Enter is a plain line break.
             if (e.Key != System.Windows.Input.Key.Enter || editor.IsReadOnly) return;
             if ((System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Shift) != 0) return;
@@ -452,7 +480,10 @@ namespace CarryOnEditor
                 {
                     var text = Docx.Read(f);
                     if (text.Trim().Length == 0) { problems.Add(Path.GetFileName(f) + " looks empty."); continue; }
-                    last = Store.Create(Path.GetFileNameWithoutExtension(f), App.Unix(Spacing.Tidy(text)));
+                    var paras = Spacing.Paragraphs(text);
+                    var title = Path.GetFileNameWithoutExtension(f).Replace('_', ' ').Trim();
+                    if (paras.Length > 1 && Spacing.IsHeading(paras[0]) && !paras[0].Trim().StartsWith("By ", StringComparison.OrdinalIgnoreCase)) title = paras[0].Trim();
+                    last = Store.Create(title, App.Unix(Spacing.Tidy(text)));
                 }
                 catch (Exception ex) { problems.Add(Path.GetFileName(f) + ": " + ex.Message); }
             }
@@ -474,6 +505,62 @@ namespace CarryOnEditor
             SaveCurrent();
             showingOriginal = !showingOriginal;
             Show(Current());
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.F)) { ShowFind(); return true; }
+            if (keyData == Keys.F3) { if (findBox.Text.Length > 0) FindNext(findBox.Text); else ShowFind(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        void ShowFind()
+        {
+            findBar.Visible = true; findMsg.Text = "";
+            if (editor.SelectionLength > 0 && editor.SelectionLength < 60 && !editor.SelectedText.Contains("\n")) findBox.Text = editor.SelectedText;
+            findBox.Focus(); findBox.SelectAll();
+        }
+
+        void HideFind() { findBar.Visible = false; host.Focus(); editor.Focus(); }
+
+        // Finds the next place the words appear, from just after the cursor, wrapping around to the top.
+        bool FindNext(string what, bool quiet = false)
+        {
+            if (string.IsNullOrWhiteSpace(what)) return false;
+            var text = editor.Text;
+            int from = Math.Min(text.Length, editor.SelectionStart + editor.SelectionLength);
+            int i = text.IndexOf(what, from, StringComparison.CurrentCultureIgnoreCase);
+            if (i < 0) i = text.IndexOf(what, 0, StringComparison.CurrentCultureIgnoreCase);
+            if (i < 0) { if (!quiet) findMsg.Text = "Not found"; return false; }
+            findMsg.Text = "";
+            editor.Select(i, what.Length);
+            try { editor.ScrollToLine(Math.Max(0, editor.GetLineIndexFromCharacterIndex(i) - 2)); } catch { }
+            return true;
+        }
+
+        void SetWarning(string names)
+        {
+            var list = (names ?? "").Split(new[] { ", " }, StringSplitOptions.RemoveEmptyEntries);
+            var lead = "Check these names (click one to find it): ";
+            var text = lead + string.Join(", ", list) + ". The editor's version doesn't have them exactly the way you wrote them.";
+            warnText.Text = text;
+            warnText.Links.Clear();
+            int at = lead.Length;
+            foreach (var n in list) { warnText.Links.Add(at, n.Length, n); at += n.Length + 2; }
+        }
+
+        // Jumps to where a name is in the edited text, or to its closest match if the editor changed it.
+        void FindName(string name)
+        {
+            if (showingOriginal) ToggleOriginal();
+            editor.Select(0, 0);
+            var tries = new List<string> { name, name.Replace("'s", "s"), name.Replace("'s", "") };
+            var words = name.Split(' ');
+            if (words.Length > 1) tries.Add(words[words.Length - 1].Replace("'s", ""));
+            tries.Add(words[0].Replace("'s", ""));
+            foreach (var t in tries.Where(x => x.Length > 1).Distinct())
+                if (FindNext(t, true)) { host.Focus(); editor.Focus(); barMsg.Text = t == name ? "" : $"Closest match for \"{name}\": \"{editor.SelectedText}\""; return; }
+            barMsg.Text = $"\"{name}\" isn't in the editor's version. Click See my original to find it in yours.";
         }
 
         void OpenSettings()

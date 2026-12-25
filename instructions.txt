@@ -7,6 +7,7 @@ How to edit:
 - Use plain, friendly newspaper style: clear sentences, everyday words, no fancy or corporate language.
 - Don't add new facts, quotes, names or ideas, and don't change what the writer means. Don't cut whole paragraphs.
 - Keep the paragraphs in the same order.
+- Keep the title and the byline at the top (like "By {Writer}") exactly as the writer wrote them, if the article has them. Don't remove them and don't add one that isn't there.
 
 Names of people and places:
 - Don't change how a name of a person or place is spelled, capitalized or punctuated. That includes possessives: if the writer wrote a place name with 's, like Miller's Pond, keep the 's exactly as written. Keep every proper noun exactly as the writer has it.
@@ -23,7 +24,7 @@ Make it easy to read:
 
 Reply in exactly two parts, as plain text with no bold and no headings of your own:
 
-First, the clean edited article, from its first word to its last. Don't add the title at the top; I keep that separately. Nothing before it, and no notes or comments inside it.
+First, the clean edited article, from its first word to its last, including any title, byline and sign-off the writer wrote. Nothing before it, and no notes or comments inside it.
 
 Then a line that says exactly:
 ===== NOTES FOR THE WRITER =====

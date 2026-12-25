@@ -29,6 +29,31 @@ namespace CarryOnEditor
         }
 
         public static string[] Paragraphs(string text) => App.Unix(text).Split('\n').Select(l => l.TrimEnd()).Where(l => l.Trim().Length > 0).ToArray();
+
+        // A short line with no sentence ending: a title, a byline ("By Pat Smith") or a sign-off.
+        public static bool IsHeading(string line)
+        {
+            var t = (line ?? "").Trim();
+            if (t.Length == 0) return false;
+            if (Regex.IsMatch(t, @"^by\s+\S", RegexOptions.IgnoreCase) && App.WordCount(t) <= 8) return true;
+            return App.WordCount(t) <= 12 && !Regex.IsMatch(t, @"[.?!,;:\u201D""]$");
+        }
+
+        // Puts back a title or byline at the top, or a short sign-off at the end, if the editor dropped it.
+        public static string RestoreEnds(string original, string edited)
+        {
+            var mine = Paragraphs(original);
+            var theirs = Paragraphs(edited).ToList();
+            bool Has(string p) => theirs.Any(x => string.Equals(Norm(x), Norm(p), StringComparison.OrdinalIgnoreCase));
+            var top = new List<string>();
+            for (int i = 0; i < Math.Min(3, mine.Length) && IsHeading(mine[i]); i++) if (!Has(mine[i])) top.Add(mine[i].Trim());
+            var bottom = new List<string>();
+            for (int i = mine.Length - 1; i >= Math.Max(top.Count, mine.Length - 3) && App.WordCount(mine[i]) <= 4; i--) if (!Has(mine[i])) bottom.Insert(0, mine[i].Trim());
+            if (top.Count == 0 && bottom.Count == 0) return edited;
+            return Tidy(string.Join("\n", top.Concat(theirs).Concat(bottom)));
+        }
+
+        static string Norm(string s) => Regex.Replace((s ?? "").Replace('\u2019', '\'').Replace('\u201C', '"').Replace('\u201D', '"'), @"\s+", " ").Trim();
     }
 
     // ------------------------------------------------------------------ names
@@ -42,7 +67,7 @@ namespace CarryOnEditor
         }
 
         // Capitalized words and runs of them (with 's), skipping the first word of a sentence when it's common.
-        static readonly Regex NameRx = new Regex(@"\b(?:(?:Dr|Mr|Mrs|Ms|St|Mt)\.\s)?[A-Z][A-Za-z\-]+(?:['\u2019]s)?(?:\s+(?:of\s+|the\s+)?[A-Z][A-Za-z\-]+(?:['\u2019]s)?)*\b", RegexOptions.Compiled);
+        static readonly Regex NameRx = new Regex(@"\b(?:(?:Dr|Mr|Mrs|Ms|St|Mt)\.[ \t])?[A-Z][A-Za-z\-]+(?:['\u2019]s)?(?:[ \t]+(?:of[ \t]+|the[ \t]+)?[A-Z][A-Za-z\-]+(?:['\u2019]s)?)*\b", RegexOptions.Compiled);
         static readonly HashSet<string> Common = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "I","I'm","I'd","I've","I'll","The","A","An","And","But","So","Then","When","We","He","She","It","They","My","Our","His","Her","Their","That","This","There","Well","Now","If","In","On","At","Of","To","For","With","After","Before","As","Or","Not","No","Yes","Good","Carry","Friends"
@@ -51,7 +76,16 @@ namespace CarryOnEditor
         public static HashSet<string> Find(string text)
         {
             var set = new HashSet<string>(StringComparer.Ordinal);
-            var t = App.Unix(text);
+            foreach (var line in Spacing.Paragraphs(text))
+            {
+                if (Spacing.IsHeading(line)) continue;   // titles, bylines and sign-offs aren't checked
+                FindIn(line, set);
+            }
+            return set;
+        }
+
+        static void FindIn(string t, HashSet<string> set)
+        {
             foreach (Match m in NameRx.Matches(t))
             {
                 var words = Regex.Split(m.Value, @"\s+").ToList();
@@ -62,9 +96,9 @@ namespace CarryOnEditor
                 var before = t.Substring(0, m.Index).TrimEnd(' ', '"', '\u201C', '(');
                 bool sentenceStart = before.Length == 0 || before.EndsWith("\n") || ".!?:".IndexOf(before[before.Length - 1]) >= 0;
                 if (sentenceStart && words.Count == 1 && name == m.Value && !name.Contains("'")) continue;
+                if (words.Count > 4) continue;   // a long run of capitals is a headline, not a name
                 set.Add(name.Replace('\u2019', '\''));
             }
-            return set;
         }
 
         // Names in the writer's text that don't appear, exactly, in the edit.
@@ -151,6 +185,7 @@ namespace CarryOnEditor
                 return EditResult.Fail($"Gemini couldn't edit this one ({status})." + s.HelpLine);
             }
             var result = Parse(body);
+            if (result.Ok) result.Edited = Spacing.RestoreEnds(text, result.Edited);
             if (result.Ok) App.Log($"Edited OK with {s.Model}, {App.WordCount(text)} words.");
             return result;
         }
@@ -273,14 +308,15 @@ namespace CarryOnEditor
         {
             var body = new StringBuilder();
             var paras = Spacing.Paragraphs(text).ToList();
-            if (!string.IsNullOrWhiteSpace(title) && !(paras.Count > 0 && paras[0].Trim().Equals(title.Trim(), StringComparison.OrdinalIgnoreCase)))
-            {
+            // If the article starts with its own title line, that's the headline. Otherwise use the article's title.
+            bool ownHeadline = paras.Count > 1 && Spacing.IsHeading(paras[0]) && !Regex.IsMatch(paras[0].Trim(), @"^by\s", RegexOptions.IgnoreCase);
+            bool startsWithTitle = paras.Count > 0 && paras[0].Trim().Equals((title ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+            if (!ownHeadline && !startsWithTitle && !string.IsNullOrWhiteSpace(title))
                 body.Append(Para(title.Trim(), true, 28)).Append(Para(""));
-            }
             for (int i = 0; i < paras.Count; i++)
             {
                 if (i > 0) body.Append(Para(""));
-                body.Append(Para(paras[i]));
+                body.Append(i == 0 && ownHeadline ? Para(paras[i].Trim(), true, 28) : Para(paras[i]));
             }
             var document = $"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W}\"><w:body>{body}<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>";
             var parts = new Dictionary<string, string>
@@ -307,8 +343,11 @@ namespace CarryOnEditor
     {
         static string Expand(string template, Settings s, string title)
         {
-            if (string.IsNullOrWhiteSpace(s.PublisherName)) template = template.Replace(" {PublisherName}", "");
-            return (template ?? "").Replace("{PublisherName}", s.PublisherName ?? "").Replace("{SenderName}", s.SenderName ?? "").Replace("{Title}", title);
+            template = App.Unix(template ?? "");
+            if (string.IsNullOrWhiteSpace(s.PublisherName))
+                template = System.Text.RegularExpressions.Regex.Replace(template.Replace(" {PublisherName}", ""), @"(?m)^\{PublisherName\},?[ \t]*\n", "");
+            template = string.IsNullOrWhiteSpace(s.Paper) ? template.Replace(" in {Paper}", "").Replace("{Paper}", "") : template.Replace("{Paper}", s.Paper.Trim());
+            return template.Replace("{PublisherName}", s.PublisherName ?? "").Replace("{SenderName}", s.SenderName ?? "").Replace("{Title}", title);
         }
 
         // The Publish button calls this. Today publishing means emailing a Word file to the publisher.

@@ -19,7 +19,11 @@ The first time the app opens it asks for the free Gemini key (from https://aistu
 
 ## Settings
 
+Open Settings with the gear at the top right. Ctrl+F finds words in the article (F3 finds the next one), and each name in the red names box jumps to where it is.
+
+
 - **Setup:** the Gemini key (with a Check the key button), names, the publisher's email, how email goes out (a new email in the mail program, Outlook classic, or straight from the email account by SMTP), where articles are saved and the editing model.
+- **Email:** the newspaper's name, the subject and the message to the publisher. `{PublisherName}`, `{Paper}`, `{Title}` and `{SenderName}` are filled in.
 - **Editor instructions:** the prompt sent to Gemini, editable, with Reset to default. `{Writer}`, `{Title}`, `{Names}` and `{VoiceGuide}` are filled in. Keep the `===== NOTES FOR THE WRITER =====` line.
 - **Voice guide:** how the writer sounds. **Load from a file** brings in a voice.txt (or a Word file), on this tab and the others.
 - **Names:** the right spelling of people and places, one per line.

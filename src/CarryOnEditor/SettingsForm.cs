@@ -15,7 +15,7 @@ namespace CarryOnEditor
         TextBox key, name, pubName, pubEmail, folder, model, help, smtpFrom, smtpHost, smtpPort, smtpUser, smtpPass;
         ComboBox mailMode;
         CheckBox bccMe, reviewEmail;
-        TextBox instructions, voice, names;
+        TextBox instructions, voice, names, paper, subject, emailBody;
         Panel smtpPanel;
 
         public SettingsForm(Settings settings)
@@ -25,6 +25,7 @@ namespace CarryOnEditor
             StartPosition = FormStartPosition.CenterParent; BackColor = Color.White; AutoScaleMode = AutoScaleMode.Dpi;
             tabs.Dock = DockStyle.Fill; tabs.Font = new Font("Segoe UI Semibold", 15f); tabs.Padding = new Point(18, 8);
             tabs.TabPages.Add(SetupTab());
+            tabs.TabPages.Add(EmailTab());
             tabs.TabPages.Add(TextTab("Editor instructions", out instructions, Gemini.Instructions(s),
                 "This is what the editor is told each time. {Writer}, {Title}, {Names} and {VoiceGuide} are filled in by themselves. Keep the line ===== NOTES FOR THE WRITER ===== so the app can find the editor's note.",
                 () => App.DefaultInstructions()));
@@ -102,6 +103,23 @@ namespace CarryOnEditor
             return page;
         }
 
+        TabPage EmailTab()
+        {
+            var page = new TabPage("Email") { BackColor = Color.White, Font = Look.Big };
+            int y = 20;
+            paper = Field(page, "Newspaper", ref y, s.Paper);
+            page.Controls.Add(new Label { Text = "As it reads in the email, like: the County Herald", Location = new Point(330, y - 10), AutoSize = true, ForeColor = Look.Muted, Font = Look.Small }); y += 34;
+            subject = Field(page, "Subject", ref y, s.EmailSubject);
+            page.Controls.Add(new Label { Text = "Message", Location = new Point(24, y + 6), AutoSize = true });
+            emailBody = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true, Location = new Point(330, y), Size = new Size(800, 300), Font = new Font("Segoe UI", 16f), Text = App.Windows(s.EmailBody) };
+            page.Controls.Add(emailBody); y += 312;
+            page.Controls.Add(new Label { Text = "{PublisherName}, {Paper}, {Title} and {SenderName} are filled in by themselves.", Location = new Point(330, y), AutoSize = true, ForeColor = Look.Muted, Font = Look.Small }); y += 40;
+            var reset = Look.MakeButton("Reset to default", "", 220); reset.Location = new Point(330, y);
+            reset.Click += (o, e) => emailBody.Text = App.Windows(Settings.DefaultEmailBody);
+            page.Controls.Add(reset);
+            return page;
+        }
+
         TabPage TextTab(string title, out TextBox box, string value, string help, Func<string> reset)
         {
             var page = new TabPage(title) { BackColor = Color.White, Padding = new Padding(18) };
@@ -157,7 +175,7 @@ namespace CarryOnEditor
             var ins = App.Unix(instructions.Text).Trim();
             if (ins.IndexOf("NOTES FOR THE WRITER", StringComparison.OrdinalIgnoreCase) < 0)
             {
-                tabs.SelectedIndex = 1;
+                tabs.SelectedIndex = 2;
                 Dialogs.Info(this, "The editor instructions need the line ===== NOTES FOR THE WRITER ===== so the app can tell the article from the editor's note. Put it back, or click Reset to default.");
                 return false;
             }
@@ -170,6 +188,8 @@ namespace CarryOnEditor
             s.SmtpPassword = App.Protect(smtpPass.Text); s.SmtpBccMe = bccMe.Checked; s.ReviewEmail = reviewEmail.Checked;
             s.Model = model.Text.Trim().Length > 0 ? model.Text.Trim() : "gemini-3.5-flash-lite";
             s.HelpContact = help.Text.Trim();
+            s.Paper = paper.Text.Trim(); s.EmailSubject = subject.Text.Trim().Length > 0 ? subject.Text.Trim() : "New article: {Title}";
+            s.EmailBody = App.Unix(emailBody.Text).Trim().Length > 0 ? App.Unix(emailBody.Text).Trim() : Settings.DefaultEmailBody;
 
             Directory.CreateDirectory(App.SettingsDir);
             if (ins == App.Unix(App.DefaultInstructions()).Trim()) { s.InstructionsCustom = false; try { File.Delete(App.InstructionsPath); } catch { } }

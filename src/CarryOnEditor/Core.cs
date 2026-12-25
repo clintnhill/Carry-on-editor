@@ -163,7 +163,10 @@ namespace CarryOnEditor
         public string PublisherEmail { get; set; } = "";
         public string EmailMode { get; set; } = "manual";    // outlook | smtp | manual
         public string EmailSubject { get; set; } = "New article: {Title}";
-        public string EmailBody { get; set; } = "Hi {PublisherName},\n\nAttached is my new article, \"{Title}\".\n\nThanks,\n{SenderName}";
+        public const string OldEmailBody = "Hi {PublisherName},\n\nAttached is my new article, \"{Title}\".\n\nThanks,\n{SenderName}";
+        public const string DefaultEmailBody = "{PublisherName},\nConsider this a finished article for publication in {Paper}.\n\nThanks,\n{SenderName}";
+        public string EmailBody { get; set; } = DefaultEmailBody;
+        public string Paper { get; set; } = "";                // the newspaper's name as it reads in the email
         public string SmtpFrom { get; set; } = "";
         public string SmtpHost { get; set; } = "";
         public int SmtpPort { get; set; } = 587;
@@ -196,6 +199,7 @@ namespace CarryOnEditor
                 try { if (File.Exists(App.SettingsPath)) s = new JavaScriptSerializer().Deserialize<Settings>(App.ReadText(App.SettingsPath)); }
                 catch (Exception ex) { App.Log("settings.json unreadable: " + ex.Message); }
                 if (s == null) { s = new Settings(); s.ImportOldVersion(); s.Save(); }
+                if (App.Unix(s.EmailBody).Trim() == App.Unix(OldEmailBody).Trim()) { s.EmailBody = DefaultEmailBody; s.Save(); }
                 return s;
             }
         }
