@@ -75,8 +75,14 @@ namespace CarryOnEditor
             mailMode.SelectedIndex = s.EmailMode == "outlook" ? 1 : s.EmailMode == "smtp" ? 2 : 0;
             page.Controls.Add(mailMode); y += 58;
 
-            smtpPanel = new Panel { Location = new Point(0, y), Size = new Size(1120, 330) };
+            smtpPanel = new Panel { Location = new Point(0, y), Size = new Size(1120, 470) };
             int sy = 0;
+            smtpPanel.Controls.Add(new Label { Text = "  Fill in for", Location = new Point(24, 14), AutoSize = true });
+            var gmailBtn = Look.MakeButton("Gmail", "", 140); gmailBtn.Height = 46; gmailBtn.Font = Look.Small; gmailBtn.Location = new Point(330, 6);
+            var outlookBtn = Look.MakeButton("Outlook / Microsoft 365", "", 280); outlookBtn.Height = 46; outlookBtn.Font = Look.Small; outlookBtn.Location = new Point(484, 6);
+            var providerNote = new LinkLabel { Location = new Point(330, 58), Size = new Size(780, 64), Font = Look.Small, ForeColor = Look.Muted, Text = "Pick one to fill in the mail server and port. You still type your email address and password." };
+            smtpPanel.Controls.Add(gmailBtn); smtpPanel.Controls.Add(outlookBtn); smtpPanel.Controls.Add(providerNote);
+            sy = 130;
             smtpFrom = Field(smtpPanel, "  Your email address", ref sy, s.SmtpFrom);
             smtpHost = Field(smtpPanel, "  Mail server", ref sy, s.SmtpHost);
             smtpPort = Field(smtpPanel, "  Port", ref sy, s.SmtpPort.ToString(), false, 140);
@@ -85,10 +91,28 @@ namespace CarryOnEditor
             bccMe = new CheckBox { Text = "Send me a copy", Location = new Point(330, sy), AutoSize = true, Checked = s.SmtpBccMe };
             reviewEmail = new CheckBox { Text = "Let me look the email over first", Location = new Point(560, sy), AutoSize = true, Checked = s.ReviewEmail };
             smtpPanel.Controls.Add(bccMe); smtpPanel.Controls.Add(reviewEmail);
+            void Fill(string host)
+            {
+                smtpHost.Text = host; smtpPort.Text = "587";
+                if (smtpUser.Text.Trim().Length == 0) smtpUser.Text = smtpFrom.Text.Trim();
+            }
+            gmailBtn.Click += (o, e) =>
+            {
+                Fill("smtp.gmail.com");
+                providerNote.Text = "Gmail needs an app password, not your regular one (2-Step Verification must be on). Make one here, then paste it in Password.";
+                providerNote.Links.Clear(); providerNote.Links.Add(providerNote.Text.IndexOf("Make one here"), "Make one here".Length, "https://myaccount.google.com/apppasswords");
+            };
+            outlookBtn.Click += (o, e) =>
+            {
+                Fill("smtp.office365.com");
+                providerNote.Links.Clear();
+                providerNote.Text = "For a work or school Microsoft 365 account. Microsoft is turning off sending with a password by the end of January 2027. For a personal Outlook.com address, or if this fails, pick \"Open it in Outlook (classic)\" or \"Open a new email in my mail program\" above instead.";
+            };
+            providerNote.LinkClicked += (o, e) => { try { Process.Start(new ProcessStartInfo((string)e.Link.LinkData) { UseShellExecute = true }); } catch { } };
             page.Controls.Add(smtpPanel);
             mailMode.SelectedIndexChanged += (o, e) => smtpPanel.Visible = mailMode.SelectedIndex == 2;
             smtpPanel.Visible = mailMode.SelectedIndex == 2;
-            y += 340;
+            y += 480;
 
             folder = Field(page, "Save articles in", ref y, Store.DataDir, false, 520);
             var browse = Look.MakeButton("Change...", "", 140); browse.Height = 46; browse.Font = Look.Small; browse.Location = new Point(870, y - 56);
