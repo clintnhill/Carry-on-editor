@@ -5,7 +5,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>CarryOnEditor</AssemblyName>
     <RootNamespace>CarryOnEditor</RootNamespace>
-    <Version>3.0.0</Version>
+    <Version>3.0.1</Version>
     <Product>Carry-on Editor</Product>
     <Company>Carry-on Editor project</Company>
     <Description>Carry-on Editor: write articles, send them to the editor and publish them</Description>

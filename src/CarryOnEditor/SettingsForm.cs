@@ -109,6 +109,26 @@ namespace CarryOnEditor
             var t = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 16f), Text = App.Windows(value), WordWrap = true };
             var row = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 76, Padding = new Padding(0, 12, 0, 0) };
             var r = Look.MakeButton("Reset to default", "", 220); r.Click += (o, e) => { if (Dialogs.Ask(this, "Put back the original text? Your changes on this page will be lost when you click Save.", "Put it back", "Keep mine")) t.Text = App.Windows(reset()); };
+            var load = Look.MakeButton("Load from a file", "", 220);
+            load.Click += (o, e) =>
+            {
+                using (var d = new OpenFileDialog { Filter = "Text or Word files (*.txt;*.docx)|*.txt;*.docx", Title = "Pick the file for " + title })
+                {
+                    d.InitialDirectory = Directory.Exists(App.DriveDocuments) ? App.DriveDocuments : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                    var downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+                    if (Directory.Exists(downloads)) d.InitialDirectory = downloads;
+                    if (d.ShowDialog(this) != DialogResult.OK) return;
+                    try
+                    {
+                        var text = Docx.Read(d.FileName).Trim();
+                        if (text.Length == 0) { Dialogs.Info(this, "That file looks empty."); return; }
+                        t.Text = App.Windows(text);
+                        Dialogs.Info(this, $"Loaded {Path.GetFileName(d.FileName)}. Click Save to keep it.");
+                    }
+                    catch (Exception ex) { Dialogs.Info(this, "I couldn't read that file. " + ex.Message); }
+                }
+            };
+            row.Controls.Add(load);
             row.Controls.Add(r);
             page.Controls.Add(t); page.Controls.Add(tip); page.Controls.Add(row);
             box = t;
