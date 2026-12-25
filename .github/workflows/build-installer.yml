@@ -1,14 +1,16 @@
-# Builds CarryOnEditorSetup.exe with NSIS and publishes it as a GitHub release
-# whenever version.json has a version that has no release yet.
-# Bump the version with: python3 tools/make-version.py 2.0.1
+# Builds Carry-on Editor (a small .NET Framework 4.8 program) and its setup program, and
+# publishes CarryOnEditorSetup.exe with SHA256SUMS.txt as a GitHub release whenever the
+# version in src/CarryOnEditor/CarryOnEditor.csproj has no release yet.
+# Bump the version with: python3 tools/make-version.py 3.0.1
 name: Build installer
 
 on:
   push:
     branches: [main]
     paths:
-      - version.json
+      - src/**
       - installer/**
+      - instructions.txt
       - .github/workflows/build-installer.yml
   workflow_dispatch:
 
@@ -24,11 +26,20 @@ jobs:
       - name: Read the version
         id: ver
         run: |
-          v=$(python3 -c "import json;print(json.load(open('version.json',encoding='utf-8-sig'))['version'])")
+          v=$(python3 -c "import re;print(re.search(r'<Version>([0-9.]+)</Version>',open('src/CarryOnEditor/CarryOnEditor.csproj').read()).group(1))")
           echo "version=$v" >> "$GITHUB_OUTPUT"
           if gh release view "v$v" >/dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
         env:
           GH_TOKEN: ${{ github.token }}
+
+      - uses: actions/setup-dotnet@v4
+        if: steps.ver.outputs.exists == 'false'
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build the app
+        if: steps.ver.outputs.exists == 'false'
+        run: dotnet build src/CarryOnEditor -c Release -nologo
 
       - name: Install NSIS
         if: steps.ver.outputs.exists == 'false'
@@ -39,13 +50,13 @@ jobs:
         run: |
           mkdir -p dist
           cd installer && makensis -V2 CarryOnEditorSetup.nsi
-          ls -la ../dist
+          cd ../dist && sha256sum CarryOnEditorSetup.exe > SHA256SUMS.txt && cat SHA256SUMS.txt
 
       - name: Publish the release
         if: steps.ver.outputs.exists == 'false'
         run: |
-          gh release create "v${{ steps.ver.outputs.version }}" dist/CarryOnEditorSetup.exe \
+          gh release create "v${{ steps.ver.outputs.version }}" dist/CarryOnEditorSetup.exe dist/SHA256SUMS.txt \
             --title "Carry-on Editor ${{ steps.ver.outputs.version }}" \
-            --notes "Download CarryOnEditorSetup.exe and double-click it. Windows may say it protected your PC: click More info, then Run anyway. To add a voice and style guide, put voice.txt in the same folder as the setup program before you run it."
+            --notes "Download CarryOnEditorSetup.exe and double-click it. Windows may say it protected your PC: click More info, then Run anyway. To add a voice guide or a names list, put voice.txt or names.txt in the same folder as the setup program before you run it."
         env:
           GH_TOKEN: ${{ github.token }}

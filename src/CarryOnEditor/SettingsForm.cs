@@ -1,0 +1,177 @@
+// Carry-on Editor: Settings (setup, the editor's instructions, the voice guide and the names list).
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Windows.Forms;
+
+namespace CarryOnEditor
+{
+    public class SettingsForm : Form
+    {
+        readonly Settings s;
+        readonly TabControl tabs = new TabControl();
+        TextBox key, name, pubName, pubEmail, folder, model, help, smtpFrom, smtpHost, smtpPort, smtpUser, smtpPass;
+        ComboBox mailMode;
+        CheckBox bccMe, reviewEmail;
+        TextBox instructions, voice, names;
+        Panel smtpPanel;
+
+        public SettingsForm(Settings settings)
+        {
+            s = settings;
+            Text = App.Name + " settings"; Font = Look.Big; Size = new Size(1220, 900); MinimumSize = new Size(1000, 760);
+            StartPosition = FormStartPosition.CenterParent; BackColor = Color.White; AutoScaleMode = AutoScaleMode.Dpi;
+            tabs.Dock = DockStyle.Fill; tabs.Font = new Font("Segoe UI Semibold", 15f); tabs.Padding = new Point(18, 8);
+            tabs.TabPages.Add(SetupTab());
+            tabs.TabPages.Add(TextTab("Editor instructions", out instructions, Gemini.Instructions(s),
+                "This is what the editor is told each time. {Writer}, {Title}, {Names} and {VoiceGuide} are filled in by themselves. Keep the line ===== NOTES FOR THE WRITER ===== so the app can find the editor's note.",
+                () => App.DefaultInstructions()));
+            tabs.TabPages.Add(TextTab("Voice guide", out voice, File.Exists(App.VoicePath) ? App.ReadText(App.VoicePath) : App.ReadText(App.VoiceDefaultPath),
+                "How the writer sounds, so the editor keeps it. It goes into the instructions where {VoiceGuide} is.",
+                () => App.ReadText(App.VoiceDefaultPath)));
+            tabs.TabPages.Add(TextTab("Names", out names, string.Join("\r\n", Names.List()),
+                "The right spelling of people and places, one per line. The editor uses these exactly, and the app warns you if it changes any name.",
+                () => App.ReadText(App.NamesDefaultPath)));
+
+            var row = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 92, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(16, 14, 16, 14), BackColor = Color.FromArgb(249, 250, 251) };
+            var save = Look.MakeButton("Save", "primary", 160); save.Click += (o, e) => { if (SaveAll()) Close(); };
+            var cancel = Look.MakeButton("Cancel", "", 160); cancel.Click += (o, e) => Close();
+            row.Controls.Add(save); row.Controls.Add(cancel);
+            Controls.Add(tabs); Controls.Add(row);
+            CancelButton = cancel;
+        }
+
+        static TextBox Field(Control parent, string label, ref int y, string value, bool secret = false, int width = 640)
+        {
+            parent.Controls.Add(new Label { Text = label, Location = new Point(24, y + 6), AutoSize = true, ForeColor = Look.Text });
+            var t = new TextBox { Location = new Point(330, y), Width = width, Text = value ?? "", UseSystemPasswordChar = secret };
+            parent.Controls.Add(t);
+            y += 54;
+            return t;
+        }
+
+        TabPage SetupTab()
+        {
+            var page = new TabPage("Setup") { BackColor = Color.White, AutoScroll = true, Font = Look.Big };
+            int y = 20;
+            key = Field(page, "Gemini key", ref y, s.Key, true, 520);
+            var getKey = new LinkLabel { Text = "Get a free key", Location = new Point(870, y - 48), AutoSize = true };
+            getKey.LinkClicked += (o, e) => Process.Start(new ProcessStartInfo("https://aistudio.google.com/apikey") { UseShellExecute = true });
+            page.Controls.Add(getKey);
+            var check = Look.MakeButton("Check the key", "", 180); check.Height = 46; check.Font = Look.Small; check.Location = new Point(330, y - 4);
+            check.Click += (o, e) => CheckKey();
+            page.Controls.Add(check); y += 56;
+            page.Controls.Add(new Label { Text = "Free from Google AI Studio. No card needed. On the free plan Google may use what is sent to improve its products.", Location = new Point(24, y), Size = new Size(1100, 34), ForeColor = Look.Muted, Font = Look.Small }); y += 48;
+            name = Field(page, "Your name", ref y, s.SenderName);
+            pubName = Field(page, "Publisher's name", ref y, s.PublisherName);
+            pubEmail = Field(page, "Publisher's email", ref y, s.PublisherEmail);
+
+            page.Controls.Add(new Label { Text = "How email goes out", Location = new Point(24, y + 6), AutoSize = true });
+            mailMode = new ComboBox { Location = new Point(330, y), Width = 640, DropDownStyle = ComboBoxStyle.DropDownList };
+            mailMode.Items.AddRange(new object[] { "Open a new email in my mail program", "Open it in Outlook (classic) for me to send", "Send it straight from my email account" });
+            mailMode.SelectedIndex = s.EmailMode == "outlook" ? 1 : s.EmailMode == "smtp" ? 2 : 0;
+            page.Controls.Add(mailMode); y += 58;
+
+            smtpPanel = new Panel { Location = new Point(0, y), Size = new Size(1120, 330) };
+            int sy = 0;
+            smtpFrom = Field(smtpPanel, "  Your email address", ref sy, s.SmtpFrom);
+            smtpHost = Field(smtpPanel, "  Mail server", ref sy, s.SmtpHost);
+            smtpPort = Field(smtpPanel, "  Port", ref sy, s.SmtpPort.ToString(), false, 140);
+            smtpUser = Field(smtpPanel, "  User name", ref sy, s.SmtpUser);
+            smtpPass = Field(smtpPanel, "  Password (app password)", ref sy, App.Unprotect(s.SmtpPassword), true);
+            bccMe = new CheckBox { Text = "Send me a copy", Location = new Point(330, sy), AutoSize = true, Checked = s.SmtpBccMe };
+            reviewEmail = new CheckBox { Text = "Let me look the email over first", Location = new Point(560, sy), AutoSize = true, Checked = s.ReviewEmail };
+            smtpPanel.Controls.Add(bccMe); smtpPanel.Controls.Add(reviewEmail);
+            page.Controls.Add(smtpPanel);
+            mailMode.SelectedIndexChanged += (o, e) => smtpPanel.Visible = mailMode.SelectedIndex == 2;
+            smtpPanel.Visible = mailMode.SelectedIndex == 2;
+            y += 340;
+
+            folder = Field(page, "Save articles in", ref y, Store.DataDir, false, 520);
+            var browse = Look.MakeButton("Change...", "", 140); browse.Height = 46; browse.Font = Look.Small; browse.Location = new Point(870, y - 56);
+            browse.Click += (o, e) => { using (var d = new FolderBrowserDialog { SelectedPath = folder.Text }) if (d.ShowDialog(this) == DialogResult.OK) folder.Text = d.SelectedPath; };
+            page.Controls.Add(browse);
+            var drive = Look.MakeButton("Use Google Drive", "", 220); drive.Height = 46; drive.Font = Look.Small; drive.Location = new Point(330, y - 4);
+            drive.Click += (o, e) => folder.Text = Store.DriveDefault;
+            page.Controls.Add(drive); y += 60;
+            model = Field(page, "Editing model", ref y, s.Model, false, 420);
+            help = Field(page, "Who to call for help", ref y, s.HelpContact);
+            page.Controls.Add(new Label { Text = "Version " + App.VersionText, Location = new Point(24, y + 10), AutoSize = true, ForeColor = Look.Muted, Font = Look.Small });
+            return page;
+        }
+
+        TabPage TextTab(string title, out TextBox box, string value, string help, Func<string> reset)
+        {
+            var page = new TabPage(title) { BackColor = Color.White, Padding = new Padding(18) };
+            var tip = new Label { Text = help, Dock = DockStyle.Top, Height = 74, ForeColor = Look.Muted, Font = Look.Small };
+            var t = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 16f), Text = App.Windows(value), WordWrap = true };
+            var row = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 76, Padding = new Padding(0, 12, 0, 0) };
+            var r = Look.MakeButton("Reset to default", "", 220); r.Click += (o, e) => { if (Dialogs.Ask(this, "Put back the original text? Your changes on this page will be lost when you click Save.", "Put it back", "Keep mine")) t.Text = App.Windows(reset()); };
+            row.Controls.Add(r);
+            page.Controls.Add(t); page.Controls.Add(tip); page.Controls.Add(row);
+            box = t;
+            return page;
+        }
+
+        void CheckKey()
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                var req = (HttpWebRequest)WebRequest.Create($"https://generativelanguage.googleapis.com/v1beta/models/{model.Text.Trim()}");
+                req.Headers["x-goog-api-key"] = key.Text.Trim(); req.Timeout = 30000;
+                using (req.GetResponse()) { }
+                Dialogs.Info(this, "Google accepted the key. You're all set to send articles to the editor.");
+            }
+            catch (WebException ex) when (ex.Response is HttpWebResponse r)
+            {
+                Dialogs.Info(this, (int)r.StatusCode == 404 ? "The key works, but that editing model isn't available. Try a newer model name." : "Google didn't accept that key. Copy it again from AI Studio and paste it here.");
+            }
+            catch (Exception ex) { Dialogs.Info(this, "I couldn't reach Google to check it. Are you online? (" + ex.Message + ")"); }
+        }
+
+        bool SaveAll()
+        {
+            var ins = App.Unix(instructions.Text).Trim();
+            if (ins.IndexOf("NOTES FOR THE WRITER", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                tabs.SelectedIndex = 1;
+                Dialogs.Info(this, "The editor instructions need the line ===== NOTES FOR THE WRITER ===== so the app can tell the article from the editor's note. Put it back, or click Reset to default.");
+                return false;
+            }
+            if (!int.TryParse(smtpPort.Text.Trim(), out var port)) port = 587;
+
+            s.GeminiKey = App.Protect(key.Text.Trim());
+            s.SenderName = name.Text.Trim(); s.PublisherName = pubName.Text.Trim(); s.PublisherEmail = pubEmail.Text.Trim();
+            s.EmailMode = mailMode.SelectedIndex == 1 ? "outlook" : mailMode.SelectedIndex == 2 ? "smtp" : "manual";
+            s.SmtpFrom = smtpFrom.Text.Trim(); s.SmtpHost = smtpHost.Text.Trim(); s.SmtpPort = port; s.SmtpUser = smtpUser.Text.Trim();
+            s.SmtpPassword = App.Protect(smtpPass.Text); s.SmtpBccMe = bccMe.Checked; s.ReviewEmail = reviewEmail.Checked;
+            s.Model = model.Text.Trim().Length > 0 ? model.Text.Trim() : "gemini-3.5-flash-lite";
+            s.HelpContact = help.Text.Trim();
+
+            Directory.CreateDirectory(App.SettingsDir);
+            if (ins == App.Unix(App.DefaultInstructions()).Trim()) { s.InstructionsCustom = false; try { File.Delete(App.InstructionsPath); } catch { } }
+            else { s.InstructionsCustom = true; App.WriteTextAtomic(App.InstructionsPath, App.Windows(ins)); }
+            App.WriteTextAtomic(App.VoicePath, App.Windows(App.Unix(voice.Text).Trim()));
+            App.WriteTextAtomic(App.NamesPath, App.Windows(App.Unix(names.Text).Trim()));
+
+            var newFolder = folder.Text.Trim();
+            if (newFolder.Length > 0 && !string.Equals(newFolder.TrimEnd('\\'), (Store.DataDir ?? "").TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var old = Store.DataDir;
+                    Store.Use(newFolder);
+                    int n = old == null ? 0 : Store.BringOverFrom(new[] { old });
+                    s.DataFolder = newFolder;
+                    Dialogs.Info(this, $"Articles are now saved in {newFolder}." + (n > 0 ? $" I copied {n} articles there. The old copies are still in {old}." : ""));
+                }
+                catch (Exception ex) { Dialogs.Info(this, "I couldn't use that folder. " + ex.Message); return false; }
+            }
+            s.Save();
+            return true;
+        }
+    }
+}

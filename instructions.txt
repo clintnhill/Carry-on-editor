@@ -6,7 +6,18 @@ How to edit:
 - Tighten sentences that ramble or are hard to follow, and smooth the flow, the way a good small town newspaper editor would.
 - Use plain, friendly newspaper style: clear sentences, everyday words, no fancy or corporate language.
 - Don't add new facts, quotes, names or ideas, and don't change what the writer means. Don't cut whole paragraphs.
-- Keep the paragraphs in the same order. Each line is one paragraph. Return one paragraph per line.
+- Keep the paragraphs in the same order.
+
+Names of people and places:
+- Don't change how a name of a person or place is spelled, capitalized or punctuated. That includes possessives: if the writer wrote a place name with 's, like Miller's Pond, keep the 's exactly as written. Keep every proper noun exactly as the writer has it.
+- The one exception is this list of correct spellings. If a name on it is spelled differently in the article, use the spelling from the list and say so in your note:
+{Names}
+- If a name that isn't on that list is spelled two different ways in the article, don't pick one. Leave both as written and mention it in your note so the writer can decide.
+
+Make it easy to read:
+- Put exactly one empty line between every paragraph.
+- If a paragraph runs long, break it into two or three shorter paragraphs at natural points. Don't cut, add or move any words to do it.
+- Keep a short sign-off at the end (like "Carry On!" and the writer's name) on its own lines.
 
 {VoiceGuide}
 

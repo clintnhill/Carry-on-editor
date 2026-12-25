@@ -2,70 +2,53 @@
 
 A simple Windows writing app for a newspaper columnist, in extra large type. Write each article with or without the internet. Two buttons do the rest:
 
-- **Send to editor:** the article goes to Google's Gemini (free tier) as soon as the laptop is online, with no other steps. When it comes back, the article gets a green check in the list, the edited version shows in the writing box, and a note at the top says what the editor changed. The writer's own version is always kept: **See my original**.
-- **Publish:** emails the article to the publisher as a Word file. A fuller publishing process can replace this later (`Publish-Article` in `Common.ps1`).
+- **Send to editor:** the article goes to Google's Gemini (free tier) as soon as the laptop is online. When it comes back, the article gets a green check in the list, the edited version shows in the writing box and a note says what the editor changed (the note can be hidden). If any name of a person or place doesn't match what the writer wrote, a red box lists them. Change anything afterwards and the article can go back to the editor for another look. The writer's own first version is always kept: **See my original**.
+- **Publish:** emails the article to the publisher as a Word file, with the headline in bold and one empty line between every paragraph. A fuller publishing process can replace this later (`Publisher.Publish` in `Services.cs`).
 
-It checks this repository for updates every few hours and updates itself safely.
+It's a small compiled program for the .NET Framework 4.8, which comes with Windows 10 and 11. Nothing else to install, and no PowerShell.
 
-Editing uses the **free tier of Google's Gemini API**. No card or billing. On the free tier, Google may use what is sent to improve its products.
+## Get it
 
-Runs on Windows PowerShell 5.1, which ships with Windows 10 and 11. Nothing else to install.
+Download **CarryOnEditorSetup.exe** from the Releases page: https://github.com/clintnhill/Carry-on-editor/releases/latest/download/CarryOnEditorSetup.exe
 
-## Files
+Double-click it, signed in to Windows as the writer. No admin rights needed. The setup program isn't code-signed, so Windows SmartScreen may say it protected your PC (click **More info**, then **Run anyway**) and some antivirus programs may warn the first time.
 
-| File | What it is |
-| --- | --- |
-| `ChatGPTEditor.ps1` | The writing app |
-| `Background.ps1` | Runs with no window: sends waiting articles to the editor and installs updates |
-| `Common.ps1` | Shared code (articles, Word files, Gemini, email, publishing) |
-| `instructions.txt` | The editing request sent to Gemini. `{Title}`, `{Writer}` and `{VoiceGuide}` are filled in. Keep the `===== NOTES FOR THE WRITER =====` line, which is how the app separates the note from the article |
-| `version.json` | The version and file list the updater reads (made by `tools/make-version.py`) |
-| `Install-CarryOnEditor.ps1`, `Install Carry-on Editor.cmd` | Setup from a folder |
-| `installer/` | NSIS script and camo pictures for the Windows setup program |
-| `tools/` | `make-version.py` (for updates) and `make-installer-art.py` |
+To include the writer's private voice guide and names list, put `voice.txt` and `names.txt` in the same folder as the setup program before running it. They're never in this repository.
 
-**voice.txt** (not in this repository): an optional voice and style guide for the writer, put next to the program by the setup program. It's filled into `{VoiceGuide}` and is never touched by updates.
+The first time the app opens it asks for the free Gemini key (from https://aistudio.google.com/apikey), the writer's name and the publisher's email. On the free plan, Google may use what is sent to improve its products.
 
-## Install
+## Settings
 
-**Setup program:** download `CarryOnEditorSetup.exe` from this repository's Releases page (direct link: https://github.com/clintnhill/Carry-on-editor/releases/latest/download/CarryOnEditorSetup.exe) (GitHub builds it automatically whenever `version.json` gets a new version). To add the writer's voice guide, put `voice.txt` in the same folder as the setup program before running it. To build it yourself instead, `makensis -DVOICE=/path/to/voice.txt installer/CarryOnEditorSetup.nsi` (NSIS 3; leave out `-DVOICE=...` to build without a voice guide). It writes `dist/CarryOnEditorSetup.exe`. Copy that to the laptop, sign in to Windows as the writer and double-click it. No admin rights needed.
-
-1. The first page explains what it does. The second has a link to Google AI Studio to get the free Gemini key.
-2. Click **Install**. A setup window asks for the key, the writer's name, the publisher's email, how email is sent and the update settings. When it says "All set", press Enter.
-3. **Carry-on Editor** appears on the desktop, in the Start menu and under right-click > Send to.
-4. To remove it: Settings > Apps > Installed apps > Carry-on Editor > Uninstall. Articles stay in Documents.
-
-The setup program isn't code-signed, so Windows SmartScreen and some antivirus programs (McAfee, for one) may warn about it or block it the first time. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**. If Smart App Control blocks it, there's no way past that: use the folder install instead (`Install Carry-on Editor.cmd`).
-
-**Email:** Outlook (classic) opens a ready email for the writer to send. Sending straight from their account (SMTP) sends in one click; Gmail and Google Workspace need an app password. Or any mail program: the email opens and they drag the file in.
-
-## Updates
-
-The background task (at sign-in and every 15 minutes) checks `version.json` in this repository every 6 hours (`UpdateEveryHours` in config.json).
-
-- **Public repository:** nothing else needed. Nothing personal is in it.
-- **Private repository:** setup asks for a GitHub token. Use a fine-grained token with **Contents: Read-only** on this one repository only. It's stored encrypted for the writer's Windows account.
-
-To ship an update: change the files, run `python3 tools/make-version.py 2.0.1` (a higher number), commit and push. Laptops update within a few hours, when the app is closed, and GitHub publishes a new setup program on the Releases page.
-
-How it stays safe: it only updates the files listed in `version.json` (program files and `instructions.txt`, never articles, `config.json` or `voice.txt`); every download must match its SHA-256 in the list and every script must parse; the old files are backed up and put back if anything fails. The checksums catch damaged or cut-off downloads. They don't prove who wrote the update, so protect who can push to this repository.
-
-## Free tier limits
-
-Google limits free keys per minute and per day (see https://aistudio.google.com/rate-limit). The background editor sends articles 8 seconds apart. If Google says slow down it waits a few minutes; if the daily allowance is used up it waits until it resets (midnight Pacific). Articles just stay "With the editor" meanwhile. Nothing is lost.
+- **Setup:** the Gemini key (with a Check the key button), names, the publisher's email, how email goes out (a new email in the mail program, Outlook classic, or straight from the email account by SMTP), where articles are saved and the editing model.
+- **Editor instructions:** the prompt sent to Gemini, editable, with Reset to default. `{Writer}`, `{Title}`, `{Names}` and `{VoiceGuide}` are filled in. Keep the `===== NOTES FOR THE WRITER =====` line.
+- **Voice guide:** how the writer sounds.
+- **Names:** the right spelling of people and places, one per line.
 
 ## Where things are
 
-- Articles: `Documents\Carry-on Editor\Articles`. Deleted ones: `Documents\Carry-on Editor\Deleted`. Published Word files: `Documents\Carry-on Editor\Sent copies`.
-- Program, settings and log: `%LOCALAPPDATA%\CarryOnEditor` (`config.json`, `log.txt`). The Gemini key, email password and GitHub token are encrypted with Windows DPAPI.
-- `Model` in config.json: `gemini-3.5-flash-lite` by default. Google retires models over time; if editing says the model isn't available, set a newer free model from https://ai.google.dev/gemini-api/docs/models.
+- Articles: `G:\My Drive\Documents\Carry-on Editor` (Google Drive for desktop) when the laptop has it, otherwise `Documents\Carry-on Editor`. Changeable in Settings; when changed, existing articles are copied over. Inside: `Articles`, `Sent copies` (every Word file that was published) and `Deleted`.
+- Program and settings: `%LOCALAPPDATA%\CarryOnEditor` (`settings.json`, `log.txt`, `voice.txt`, `names.txt`). The key and email password are encrypted with Windows DPAPI for this Windows user.
+- At sign-in, `CarryOnEditor.exe --background` runs once (no window) to send articles still waiting for the editor and check for updates.
 
-## Limits
+## Updates
 
-- The Word file sent is plain text in a clean layout. Bold, italics and pictures from an imported Word file are not kept.
-- Imports `.docx` and `.txt`.
-- Very long articles can be cut off by the editor. Splitting in two is safest.
+Every 6 hours the app checks this repository's latest release. If it's newer, it downloads `CarryOnEditorSetup.exe` and `SHA256SUMS.txt`, keeps the download only if the SHA-256 matches, and installs it quietly when the app is closed. Articles, settings, the voice guide and the names list are never touched.
 
-## Upgrading from Article Editor
+To ship an update: change the code, run `python3 tools/make-version.py 3.0.1` (a higher number), commit and push. The GitHub workflow builds the app and the setup program and publishes the release.
 
-Setup moves an earlier Article Editor install over by itself: settings, keys and the voice guide from `%LOCALAPPDATA%\ChatGPTEditor`, articles from `Documents\Article Editor`, and the old shortcuts, background task and uninstall entry are replaced. A copy that updates itself without running setup again keeps working from its old folders.
+## Build it yourself
+
+```
+dotnet build src/CarryOnEditor -c Release
+mkdir -p dist && cd installer && makensis CarryOnEditorSetup.nsi
+```
+
+Optional: `makensis -DVOICE=/path/voice.txt -DNAMES=/path/names.txt CarryOnEditorSetup.nsi` builds a copy with the private files inside (don't publish that one).
+
+## Free tier limits
+
+Google limits free keys per minute and per day. The editor sends articles 8 seconds apart. If Google says slow down it waits a few minutes; if the daily allowance is used up it waits until it resets (midnight Pacific). Articles just stay "With the editor" meanwhile.
+
+## Earlier versions
+
+`legacy-powershell/` holds the PowerShell version (2.x). The setup program moves an earlier install over by itself: settings and the key from `%LOCALAPPDATA%\CarryOnEditor` or `%LOCALAPPDATA%\ChatGPTEditor`, and articles from `Documents\Carry-on Editor`, `Documents\Article Editor` or `Documents\ChatGPT Editor` (copied, the old copies stay). `version.json` is only read by 2.x installs and stays at 2.1.0.

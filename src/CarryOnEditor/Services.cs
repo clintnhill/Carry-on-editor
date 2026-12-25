@@ -1,0 +1,490 @@
+// Carry-on Editor: Gemini editing, the names check, Word files, email, the background worker and updates.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net;
+using System.Net.Mail;
+using System.Security;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Xml;
+
+namespace CarryOnEditor
+{
+    // ------------------------------------------------------------------ spacing
+
+    public static class Spacing
+    {
+        // One paragraph per line of text, with exactly one empty line between every paragraph.
+        public static string Tidy(string text)
+        {
+            var lines = App.Unix(text).Split('\n').Select(l => l.TrimEnd()).Where(l => l.Trim().Length > 0);
+            return string.Join("\r\n\r\n", lines);
+        }
+
+        public static string[] Paragraphs(string text) => App.Unix(text).Split('\n').Select(l => l.TrimEnd()).Where(l => l.Trim().Length > 0).ToArray();
+    }
+
+    // ------------------------------------------------------------------ names
+
+    public static class Names
+    {
+        public static List<string> List()
+        {
+            var path = File.Exists(App.NamesPath) ? App.NamesPath : App.NamesDefaultPath;
+            return App.Unix(App.ReadText(path)).Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).Distinct().ToList();
+        }
+
+        // Capitalized words and runs of them (with 's), skipping the first word of a sentence when it's common.
+        static readonly Regex NameRx = new Regex(@"\b(?:(?:Dr|Mr|Mrs|Ms|St|Mt)\.\s)?[A-Z][A-Za-z\-]+(?:['\u2019]s)?(?:\s+(?:of\s+|the\s+)?[A-Z][A-Za-z\-]+(?:['\u2019]s)?)*\b", RegexOptions.Compiled);
+        static readonly HashSet<string> Common = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "I","I'm","I'd","I've","I'll","The","A","An","And","But","So","Then","When","We","He","She","It","They","My","Our","His","Her","Their","That","This","There","Well","Now","If","In","On","At","Of","To","For","With","After","Before","As","Or","Not","No","Yes","Good","Carry","Friends"
+        };
+
+        public static HashSet<string> Find(string text)
+        {
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            var t = App.Unix(text);
+            foreach (Match m in NameRx.Matches(t))
+            {
+                var words = Regex.Split(m.Value, @"\s+").ToList();
+                while (words.Count > 0 && Common.Contains(words[0].Trim('\'', '\u2019'))) words.RemoveAt(0);
+                var name = string.Join(" ", words).Trim();
+                if (name.Length < 2) continue;
+                // A single capitalized word at the start of a sentence is usually just the first word.
+                var before = t.Substring(0, m.Index).TrimEnd(' ', '"', '\u201C', '(');
+                bool sentenceStart = before.Length == 0 || before.EndsWith("\n") || ".!?:".IndexOf(before[before.Length - 1]) >= 0;
+                if (sentenceStart && words.Count == 1 && name == m.Value && !name.Contains("'")) continue;
+                set.Add(name.Replace('\u2019', '\''));
+            }
+            return set;
+        }
+
+        // Names in the writer's text that don't appear, exactly, in the edit.
+        public static List<string> Changed(string mine, string edited)
+        {
+            var e = App.Unix(edited).Replace('\u2019', '\'');
+            return Find(mine).Where(n => e.IndexOf(n, StringComparison.Ordinal) < 0).OrderBy(n => n).ToList();
+        }
+    }
+
+    // ------------------------------------------------------------------ Gemini
+
+    public class EditResult
+    {
+        public bool Ok; public string Message = ""; public bool Offline; public string Edited = ""; public string Note = ""; public string Limit = "";
+        public static EditResult Fail(string msg, string limit = "", bool offline = false) => new EditResult { Message = msg, Limit = limit, Offline = offline };
+    }
+
+    public static class Gemini
+    {
+        const string Base = "https://generativelanguage.googleapis.com/v1beta/models";
+        const string Marker = "NOTES FOR THE WRITER";
+
+        public static string Instructions(Settings s)
+        {
+            var custom = s.InstructionsCustom ? App.ReadText(App.InstructionsPath).Trim() : "";
+            return custom.Length > 0 ? custom : App.DefaultInstructions();
+        }
+
+        public static string BuildRequest(Settings s, string title, string text)
+        {
+            var names = Names.List();
+            var namesBlock = names.Count > 0 ? string.Join("\n", names.Select(n => "  " + n)) : "  (none listed yet)";
+            var voice = App.ReadText(App.VoicePath).Trim();
+            if (voice.Length == 0) voice = App.ReadText(App.VoiceDefaultPath).Trim();
+            var ins = Instructions(s).Replace("{Names}", namesBlock).Replace("{VoiceGuide}", voice).Replace("{Title}", title).Replace("{Writer}", s.WriterName);
+            ins = Regex.Replace(App.Unix(ins), @"\n{3,}", "\n\n");
+            return ins + "\n\n----- ARTICLE -----\n\n" + App.Unix(Spacing.Tidy(text)).Trim();
+        }
+
+        static (int status, string body, string error) Post(string url, string key, string json)
+        {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.Method = "POST"; req.ContentType = "application/json; charset=utf-8"; req.Timeout = 600000; req.ReadWriteTimeout = 600000;
+            req.Headers["x-goog-api-key"] = key;
+            var bytes = Encoding.UTF8.GetBytes(json);
+            try
+            {
+                using (var rs = req.GetRequestStream()) rs.Write(bytes, 0, bytes.Length);
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) return ((int)resp.StatusCode, r.ReadToEnd(), "");
+            }
+            catch (WebException ex)
+            {
+                if (ex.Response is HttpWebResponse er)
+                    using (var r = new StreamReader(er.GetResponseStream(), Encoding.UTF8)) return ((int)er.StatusCode, r.ReadToEnd(), ex.Message);
+                return (0, "", ex.Message);
+            }
+        }
+
+        public static EditResult Edit(Settings s, string title, string text)
+        {
+            if (!s.IsSetUp) return EditResult.Fail("There's no Gemini key set up yet. Open Settings to add it." + s.HelpLine);
+            var payload = new Dictionary<string, object>
+            {
+                ["contents"] = new object[] { new Dictionary<string, object> { ["role"] = "user", ["parts"] = new object[] { new Dictionary<string, object> { ["text"] = BuildRequest(s, title, text) } } } }
+            };
+            var json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(payload);
+            var (status, body, error) = Post($"{Base}/{s.Model}:generateContent", s.Key, json);
+            var js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+            if (status != 200)
+            {
+                App.Log($"Gemini error {status}: {error} {Truncate(body, 600)}");
+                if (status == 0) return EditResult.Fail("I couldn't reach Gemini. The internet may have dropped.", offline: true);
+                if (status == 429 || body.Contains("RESOURCE_EXHAUSTED"))
+                {
+                    if (Regex.IsMatch(body, "PerDay|per day|daily", RegexOptions.IgnoreCase)) return EditResult.Fail("Google's free editing allowance for today is used up. It will try again tomorrow by itself.", "day");
+                    return EditResult.Fail("Google's free plan asked to slow down. It will try again in a few minutes by itself.", "minute");
+                }
+                if (status == 401 || status == 403 || body.Contains("API_KEY")) return EditResult.Fail("Google didn't accept the editing key. Check it in Settings." + s.HelpLine);
+                if (status == 404) return EditResult.Fail($"Google says the editing model ({s.Model}) isn't available any more. Pick a newer one in Settings." + s.HelpLine);
+                if (status >= 500) return EditResult.Fail("The editor is busy right now. It will try again in a few minutes by itself.", "minute");
+                return EditResult.Fail($"Gemini couldn't edit this one ({status})." + s.HelpLine);
+            }
+            var result = Parse(body);
+            if (result.Ok) App.Log($"Edited OK with {s.Model}, {App.WordCount(text)} words.");
+            return result;
+        }
+
+        public static EditResult Parse(string body)
+        {
+            var js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+            Dictionary<string, object> resp;
+            try { resp = js.DeserializeObject(body) as Dictionary<string, object>; } catch { resp = null; }
+            if (resp == null) return EditResult.Fail("Gemini's answer came back garbled. Please try again.");
+            if (resp.TryGetValue("promptFeedback", out var pf) && pf is Dictionary<string, object> pfd && pfd.ContainsKey("blockReason"))
+                return EditResult.Fail("The editor wouldn't edit this article. You can still publish it as you wrote it.");
+            var sb = new StringBuilder(); string finish = "";
+            if (resp.TryGetValue("candidates", out var cands) && cands is object[] ca && ca.Length > 0 && ca[0] is Dictionary<string, object> c0)
+            {
+                finish = c0.TryGetValue("finishReason", out var fr) ? fr?.ToString() ?? "" : "";
+                if (c0.TryGetValue("content", out var co) && co is Dictionary<string, object> cod && cod.TryGetValue("parts", out var parts) && parts is object[] pa)
+                    foreach (var p in pa.OfType<Dictionary<string, object>>())
+                    {
+                        if (p.TryGetValue("thought", out var th) && th is bool tb && tb) continue;
+                        if (p.TryGetValue("text", out var t) && t != null) sb.Append(t);
+                    }
+            }
+            if (finish == "MAX_TOKENS") return EditResult.Fail("This article was too long for the editor to finish in one go. Try splitting it into two articles.");
+            if (sb.Length == 0) return EditResult.Fail(finish.Length > 0 && finish != "STOP" ? "The editor wouldn't edit this article. You can still publish it as you wrote it." : "Gemini sent back an empty answer. Please try again.");
+            var (article, note) = Split(sb.ToString());
+            if (article.Trim().Length == 0) return EditResult.Fail("Gemini sent back only notes, not the article. Please try again.");
+            if (note.Length == 0) note = "The editor didn't leave a note this time. Click See my original to compare.";
+            return new EditResult { Ok = true, Edited = Repair(article), Note = note };
+        }
+
+        static string Truncate(string s, int n) => s == null ? "" : (s.Length <= n ? s : s.Substring(0, n));
+
+        public static (string article, string note) Split(string answer)
+        {
+            var lines = App.Unix(answer).Split('\n');
+            for (int i = lines.Length - 1; i >= 0; i--)
+            {
+                if (Regex.IsMatch(lines[i], @"^\W*" + Marker + @"\W*$", RegexOptions.IgnoreCase))
+                {
+                    var article = string.Join("\n", lines.Take(i));
+                    var note = string.Join("\n", lines.Skip(i + 1)).Trim();
+                    note = Regex.Replace(note, @"\*\*(.+?)\*\*", "$1");
+                    note = Regex.Replace(note, @"(?m)^\s*\*\s+", "- ");
+                    return (article, note);
+                }
+            }
+            return (App.Unix(answer), "");
+        }
+
+        // Cleans up the model's answer and enforces one empty line between every paragraph.
+        public static string Repair(string edited)
+        {
+            var t = App.Unix(edited).Trim();
+            var fence = Regex.Match(t, @"^```[^\n]*\n([\s\S]*?)\n```$");
+            if (fence.Success) t = fence.Groups[1].Value.Trim();
+            t = Regex.Replace(t, @"^-{3,}\s*ARTICLE\s*-{3,}\s*", "");
+            t = Regex.Replace(t, @"(?m)^#{1,6}\s+", "");
+            t = Regex.Replace(t, @"\*\*(.+?)\*\*", "$1");
+            return Spacing.Tidy(t);
+        }
+    }
+
+    // ------------------------------------------------------------------ Word files
+
+    public static class Docx
+    {
+        const string W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+        public static string Read(string path)
+        {
+            var ext = Path.GetExtension(path).ToLowerInvariant();
+            if (ext == ".txt") return App.ReadText(path);
+            if (ext == ".doc") throw new IOException("This is an older Word file (.doc). Open it in Word, choose File > Save As, pick 'Word Document (*.docx)', then add the new file.");
+            if (ext != ".docx") throw new IOException("I can only bring in Word documents (.docx) and text files (.txt).");
+            var tmp = Path.Combine(Path.GetTempPath(), "coe_" + Guid.NewGuid().ToString("N") + ".docx");
+            File.Copy(path, tmp);   // works even while the file is open in Word
+            try
+            {
+                string xmlText;
+                using (var zip = ZipFile.OpenRead(tmp))
+                {
+                    var entry = zip.GetEntry("word/document.xml") ?? throw new IOException("That file doesn't look like a Word document.");
+                    using (var r = new StreamReader(entry.Open(), Encoding.UTF8)) xmlText = r.ReadToEnd();
+                }
+                var doc = new XmlDocument { PreserveWhitespace = true };
+                doc.LoadXml(xmlText);
+                var ns = new XmlNamespaceManager(doc.NameTable); ns.AddNamespace("w", W);
+                var paras = new List<string>();
+                foreach (XmlNode p in doc.SelectNodes("/w:document/w:body//w:p[not(ancestor::w:txbxContent)]", ns))
+                {
+                    var sb = new StringBuilder();
+                    foreach (XmlNode n in p.SelectNodes(".//w:r[not(ancestor::w:txbxContent)]/*[self::w:t or self::w:tab or self::w:br or self::w:cr]", ns))
+                        sb.Append(n.LocalName == "t" ? n.InnerText : n.LocalName == "tab" ? "\t" : " ");
+                    paras.Add(sb.ToString());
+                }
+                return string.Join("\n", paras);
+            }
+            finally { try { File.Delete(tmp); } catch { } }
+        }
+
+        static string Esc(string s) => SecurityElement.Escape(Regex.Replace(s ?? "", @"[\x00-\x08\x0B\x0C\x0E-\x1F]", ""));
+
+        static string Para(string text, bool bold = false, int halfPoints = 0)
+        {
+            if (string.IsNullOrEmpty(text)) return "<w:p/>";
+            var rpr = (bold || halfPoints > 0) ? "<w:rPr>" + (bold ? "<w:b/>" : "") + (halfPoints > 0 ? $"<w:sz w:val=\"{halfPoints}\"/><w:szCs w:val=\"{halfPoints}\"/>" : "") + "</w:rPr>" : "";
+            var sb = new StringBuilder("<w:p>");
+            var pieces = text.Split('\t');
+            for (int i = 0; i < pieces.Length; i++)
+            {
+                if (i > 0) sb.Append("<w:r><w:tab/></w:r>");
+                if (pieces[i].Length > 0) sb.Append("<w:r>" + rpr + "<w:t xml:space=\"preserve\">" + Esc(pieces[i]) + "</w:t></w:r>");
+            }
+            return sb.Append("</w:p>").ToString();
+        }
+
+        // The headline in bold, then every paragraph with one empty line between them.
+        public static void Write(string path, string title, string text)
+        {
+            var body = new StringBuilder();
+            var paras = Spacing.Paragraphs(text).ToList();
+            if (!string.IsNullOrWhiteSpace(title) && !(paras.Count > 0 && paras[0].Trim().Equals(title.Trim(), StringComparison.OrdinalIgnoreCase)))
+            {
+                body.Append(Para(title.Trim(), true, 28)).Append(Para(""));
+            }
+            for (int i = 0; i < paras.Count; i++)
+            {
+                if (i > 0) body.Append(Para(""));
+                body.Append(Para(paras[i]));
+            }
+            var document = $"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"{W}\"><w:body>{body}<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>";
+            var parts = new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/></Types>",
+                ["_rels/.rels"] = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>",
+                ["word/_rels/document.xml.rels"] = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>",
+                ["word/styles.xml"] = $"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:styles xmlns:w=\"{W}\"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Times New Roman\" w:hAnsi=\"Times New Roman\" w:cs=\"Times New Roman\" w:eastAsia=\"Times New Roman\"/><w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/><w:lang w:val=\"en-US\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"0\" w:line=\"276\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style></w:styles>",
+                ["word/document.xml"] = document
+            };
+            if (File.Exists(path)) File.Delete(path);
+            using (var fs = File.Open(path, FileMode.CreateNew))
+            using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+                foreach (var kv in parts)
+                    using (var w = new StreamWriter(zip.CreateEntry(kv.Key).Open(), new UTF8Encoding(false))) w.Write(kv.Value);
+        }
+    }
+
+    // ------------------------------------------------------------------ publishing (email for now)
+
+    public class PublishResult { public bool Done; public string Message = ""; public string File = ""; }
+
+    public static class Publisher
+    {
+        static string Expand(string template, Settings s, string title)
+        {
+            if (string.IsNullOrWhiteSpace(s.PublisherName)) template = template.Replace(" {PublisherName}", "");
+            return (template ?? "").Replace("{PublisherName}", s.PublisherName ?? "").Replace("{SenderName}", s.SenderName ?? "").Replace("{Title}", title);
+        }
+
+        // The Publish button calls this. Today publishing means emailing a Word file to the publisher.
+        // A fuller publishing process can replace this one method later (PublishMethod in settings).
+        public static PublishResult Publish(Article a, Settings s, Func<string, string, string, string, (bool send, string subject, string body)> review)
+        {
+            if (s.PublishMethod != "email") throw new InvalidOperationException($"Publishing method '{s.PublishMethod}' isn't set up yet.");
+            if (string.IsNullOrWhiteSpace(s.PublisherEmail)) throw new InvalidOperationException("There's no publisher email address yet. Add it in Settings.");
+            Directory.CreateDirectory(Store.SentDir);
+            var file = App.UniquePath(Store.SentDir, App.SafeFileName(a.Title), ".docx");
+            Docx.Write(file, a.Title, a.PublishText);
+            var subject = Expand(s.EmailSubject, s, a.Title);
+            var body = App.Windows(Expand(s.EmailBody, s, a.Title));
+            var to = s.PublisherEmail.Trim();
+            switch (s.EmailMode)
+            {
+                case "outlook":
+                    {
+                        var t = Type.GetTypeFromProgID("Outlook.Application") ?? throw new InvalidOperationException("Outlook isn't on this laptop. Pick another way to send email in Settings.");
+                        dynamic outlook = Activator.CreateInstance(t);
+                        dynamic mail = outlook.CreateItem(0);
+                        mail.To = to; mail.Subject = subject; mail.Body = body;
+                        mail.Attachments.Add(file);
+                        mail.Display(false);
+                        return new PublishResult { Done = true, File = file, Message = "Your email is open in Outlook with the article attached. Look it over and press Send." };
+                    }
+                case "smtp":
+                    {
+                        if (s.ReviewEmail && review != null)
+                        {
+                            var r = review(to, subject, body, Path.GetFileName(file));
+                            if (!r.send) { try { File.Delete(file); } catch { } return new PublishResult { Done = false, Message = "The email was not sent." }; }
+                            subject = r.subject; body = r.body;
+                        }
+                        using (var msg = new MailMessage())
+                        using (var att = new Attachment(file))
+                        using (var client = new SmtpClient(s.SmtpHost, s.SmtpPort) { EnableSsl = true, Timeout = 120000, Credentials = new NetworkCredential(s.SmtpUser, App.Unprotect(s.SmtpPassword)) })
+                        {
+                            msg.From = new MailAddress(s.SmtpFrom, s.SenderName);
+                            msg.To.Add(to);
+                            if (s.SmtpBccMe) msg.Bcc.Add(s.SmtpFrom);
+                            msg.Subject = subject; msg.Body = body;
+                            msg.Attachments.Add(att);
+                            try { client.Send(msg); }
+                            catch (Exception ex) { App.Log("SMTP error: " + ex.Message + " " + ex.InnerException?.Message); throw new InvalidOperationException($"The email didn't go through ({ex.InnerException?.Message ?? ex.Message})." + s.HelpLine); }
+                        }
+                        App.Log("Emailed " + a.Title + " to " + to);
+                        return new PublishResult { Done = true, File = file, Message = "Sent to " + to + "." };
+                    }
+                default:
+                    {
+                        var mailto = "mailto:" + to + "?subject=" + Uri.EscapeDataString(subject) + "&body=" + Uri.EscapeDataString(body);
+                        Process.Start(new ProcessStartInfo(mailto) { UseShellExecute = true });
+                        Process.Start("explorer.exe", "/select,\"" + file + "\"");
+                        return new PublishResult { Done = true, File = file, Message = $"A new email to your publisher is open. Drag the highlighted file '{Path.GetFileName(file)}' into the email, then press Send." };
+                    }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ the background editor
+
+    public static class Worker
+    {
+        // Sends every article that's waiting to the editor, oldest first. Safe to call from the app or at sign-in.
+        // Returns true if it did anything.
+        public static bool RunOnce(Settings s)
+        {
+            var m = App.TryLock("CarryOnEditorWorker", 0);
+            if (m == null) return false;
+            bool any = false;
+            try
+            {
+                if (!s.IsSetUp) return false;
+                var next = App.ParseTime(s.NextEditTry);
+                if (next.HasValue && next.Value > DateTimeOffset.Now) return false;
+                var queued = Store.All().Where(a => a.Status == "Queued").OrderBy(a => a.QueuedAt, StringComparer.Ordinal).ToList();
+                if (queued.Count == 0 || !App.Online()) return false;
+                for (int i = 0; i < queued.Count; i++)
+                {
+                    if (i > 0) Thread.Sleep(8000);   // stay inside Google's free per-minute limit
+                    var a = queued[i];
+                    var sent = a.Text;
+                    var r = Gemini.Edit(s, a.Title, sent);
+                    if (r.Ok)
+                    {
+                        var changedNames = Names.Changed(sent, r.Edited);
+                        Store.Update(a.Id, x =>
+                        {
+                            if (x.Status != "Queued" || x.Text != sent) return;   // the writer took it back or changed it meanwhile
+                            x.Status = "Edited"; x.EditedText = r.Edited; x.EditSummary = r.Note; x.EditedAt = App.NowText(); x.LastError = ""; x.Rounds++;
+                            x.NameWarning = changedNames.Count > 0 ? string.Join(", ", changedNames) : "";
+                        });
+                        any = true;
+                        continue;
+                    }
+                    if (r.Offline) break;
+                    if (r.Limit == "day") { s.NextEditTry = NextPacificMidnight().ToString("o"); s.Save(); break; }
+                    if (r.Limit == "minute") { s.NextEditTry = DateTimeOffset.Now.AddMinutes(3).ToString("o"); s.Save(); break; }
+                    Store.Update(a.Id, x => { if (x.Status == "Queued") { x.Status = "Problem"; x.LastError = r.Message; } });
+                    any = true;
+                }
+            }
+            catch (Exception ex) { App.Log("Worker: " + ex); }
+            finally { App.Unlock(m); }
+            return any;
+        }
+
+        static DateTimeOffset NextPacificMidnight()
+        {
+            try
+            {
+                var tz = TimeZoneInfo.FindSystemTimeZoneById("Pacific Standard Time");
+                var nowPt = TimeZoneInfo.ConvertTime(DateTimeOffset.Now, tz);
+                var mid = new DateTime(nowPt.Year, nowPt.Month, nowPt.Day).AddDays(1).AddMinutes(10);
+                return new DateTimeOffset(mid, tz.GetUtcOffset(mid));
+            }
+            catch { return DateTimeOffset.Now.AddHours(12); }
+        }
+    }
+
+    // ------------------------------------------------------------------ updates from GitHub
+
+    public static class Updater
+    {
+        // Checks the repository's latest release. If it's newer, downloads the setup program and its
+        // checksum list and keeps it ready only when the SHA-256 matches. Installs nothing by itself.
+        public static void Check(Settings s, bool force = false)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(s.UpdateRepo)) return;
+                var last = App.ParseTime(s.LastUpdateCheck);
+                if (!force && last.HasValue && last.Value.AddHours(Math.Max(1, s.UpdateEveryHours)) > DateTimeOffset.Now) return;
+                if (!App.Reachable("api.github.com")) return;
+                s.LastUpdateCheck = App.NowText(); s.Save();
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                string json;
+                using (var wc = new WebClient()) { wc.Headers["User-Agent"] = "CarryOnEditor-Updater"; wc.Headers["Accept"] = "application/vnd.github+json"; json = wc.DownloadString($"https://api.github.com/repos/{s.UpdateRepo}/releases/latest"); }
+                var rel = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
+                var tag = (rel?["tag_name"]?.ToString() ?? "").TrimStart('v', 'V');
+                if (!Version.TryParse(tag, out var v) || v <= App.Version) return;
+                string exeUrl = null, sumsUrl = null;
+                foreach (var asset in ((object[])rel["assets"]).OfType<Dictionary<string, object>>())
+                {
+                    var name = asset["name"]?.ToString();
+                    if (name == "CarryOnEditorSetup.exe") exeUrl = asset["browser_download_url"]?.ToString();
+                    if (name == "SHA256SUMS.txt") sumsUrl = asset["browser_download_url"]?.ToString();
+                }
+                if (exeUrl == null || sumsUrl == null || !exeUrl.StartsWith("https://github.com/") || !sumsUrl.StartsWith("https://github.com/")) { App.Log("Update " + tag + " has no setup program or checksum list."); return; }
+                Directory.CreateDirectory(App.UpdateDir);
+                var exe = Path.Combine(App.UpdateDir, "CarryOnEditorSetup-" + tag + ".exe");
+                string sums;
+                using (var wc = new WebClient()) { wc.Headers["User-Agent"] = "CarryOnEditor-Updater"; sums = wc.DownloadString(sumsUrl); wc.Headers["User-Agent"] = "CarryOnEditor-Updater"; wc.DownloadFile(exeUrl, exe + ".part"); }
+                var want = Regex.Match(sums, @"([0-9a-fA-F]{64})\s+\*?CarryOnEditorSetup\.exe").Groups[1].Value.ToLowerInvariant();
+                string have;
+                using (var sha = SHA256.Create()) using (var f = File.OpenRead(exe + ".part")) have = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
+                if (want.Length != 64 || want != have) { App.Log("Update " + tag + " didn't match its checksum. Not used."); File.Delete(exe + ".part"); return; }
+                if (File.Exists(exe)) File.Delete(exe);
+                File.Move(exe + ".part", exe);
+                s.PendingUpdate = exe; s.PendingUpdateVersion = tag; s.Save();
+                App.Log("Update " + tag + " downloaded and checked.");
+            }
+            catch (Exception ex) { App.Log("Update check: " + ex.Message); }
+        }
+
+        // Runs a downloaded, checked setup program quietly. Called when the app closes, or at sign-in when it isn't open.
+        public static bool InstallPending(Settings s)
+        {
+            if (string.IsNullOrEmpty(s.PendingUpdate) || !File.Exists(s.PendingUpdate)) return false;
+            if (!Version.TryParse(s.PendingUpdateVersion, out var v) || v <= App.Version) { s.PendingUpdate = ""; s.Save(); return false; }
+            var exe = s.PendingUpdate;
+            s.PendingUpdate = ""; s.Save();
+            App.Log("Installing update " + s.PendingUpdateVersion);
+            Process.Start(new ProcessStartInfo(exe, "/S") { UseShellExecute = true });
+            return true;
+        }
+    }
+}

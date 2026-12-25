@@ -2,5 +2,9 @@ dist/
 *.zip
 *.exe
 config.json
+settings.json
 log.txt
 voice.txt
+names.txt
+bin/
+obj/
