@@ -534,14 +534,14 @@ namespace CarryOnEditor
         }
 
         // Runs a downloaded, checked setup program quietly. Called when the app closes, or at sign-in when it isn't open.
-        public static bool InstallPending(Settings s)
+        public static bool InstallPending(Settings s, bool reopen = false)
         {
             if (string.IsNullOrEmpty(s.PendingUpdate) || !File.Exists(s.PendingUpdate)) return false;
             if (!Version.TryParse(s.PendingUpdateVersion, out var v) || v <= App.Version) { s.PendingUpdate = ""; s.Save(); return false; }
             var exe = s.PendingUpdate;
             s.PendingUpdate = ""; s.Save();
             App.Log("Installing update " + s.PendingUpdateVersion);
-            Process.Start(new ProcessStartInfo(exe, "/S") { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(exe, reopen ? "/S /reopen" : "/S") { UseShellExecute = true });
             return true;
         }
     }

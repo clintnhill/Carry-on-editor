@@ -36,7 +36,7 @@ Open Settings with the gear at the top right. Ctrl+F finds words in the article 
 
 ## Updates
 
-Every 6 hours the app checks this repository's latest release. If it's newer, it downloads `CarryOnEditorSetup.exe` and `SHA256SUMS.txt`, keeps the download only if the SHA-256 matches, and installs it quietly when the app is closed. Articles, settings, the voice guide and the names list are never touched.
+Every 6 hours (or when you click Check for updates in Settings) the app checks this repository's latest release. If it's newer, it downloads `CarryOnEditorSetup.exe` and `SHA256SUMS.txt`, keeps the download only if the SHA-256 matches, and installs it quietly when the app is closed. Articles, settings, the voice guide and the names list are never touched.
 
 To ship an update: change the code, run `python3 tools/make-version.py 3.0.1` (a higher number), commit and push. The GitHub workflow builds the app and the setup program and publishes the release.
 

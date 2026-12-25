@@ -17,7 +17,7 @@ Unicode true
 !include "FileFunc.nsh"
 
 !define APPNAME "Carry-on Editor"
-!define APPVER "3.0.6"
+!define APPVER "3.0.7"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\CarryOnEditor"
 !define OLDUNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ArticleEditor"
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
@@ -118,6 +118,13 @@ Section "Install"
     WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" '"$INSTDIR\Uninstall ${APPNAME}.exe"'
     WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
     WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
+
+    ; After an update the user asked for from Settings, open the app again.
+    ${GetParameters} $R0
+    ClearErrors
+    ${GetOptions} $R0 "/reopen" $R1
+    IfErrors +2
+        Exec '"$INSTDIR\CarryOnEditor.exe"'
 SectionEnd
 
 Section "Uninstall"

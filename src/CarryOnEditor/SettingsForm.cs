@@ -124,6 +124,9 @@ namespace CarryOnEditor
             model = Field(page, "Editing model", ref y, s.Model, false, 420);
             help = Field(page, "Who to call for help", ref y, s.HelpContact);
             page.Controls.Add(new Label { Text = "Version " + App.VersionText, Location = new Point(24, y + 10), AutoSize = true, ForeColor = Look.Muted, Font = Look.Small });
+            var upd = Look.MakeButton("Check for updates", "", 240); upd.Height = 46; upd.Font = Look.Small; upd.Location = new Point(330, y);
+            upd.Click += (o, e) => CheckUpdates(upd);
+            page.Controls.Add(upd);
             return page;
         }
 
@@ -175,6 +178,27 @@ namespace CarryOnEditor
             page.Controls.Add(t); page.Controls.Add(tip); page.Controls.Add(row);
             box = t;
             return page;
+        }
+
+        async void CheckUpdates(Button b)
+        {
+            b.Enabled = false; var old = b.Text; b.Text = "Checking...";
+            try
+            {
+                await System.Threading.Tasks.Task.Run(() => Updater.Check(s, true));
+                if (string.IsNullOrEmpty(s.PendingUpdate))
+                {
+                    Dialogs.Info(this, App.Reachable("api.github.com") ? $"You have the newest version ({App.VersionText})." : "I couldn't reach the internet to check. Try again once you're online.");
+                    return;
+                }
+                if (Dialogs.Ask(this, $"Version {s.PendingUpdateVersion} is ready. Install it now? {App.Name} closes, updates and opens again. Your articles and settings stay as they are.", "Install now", "Later"))
+                {
+                    SaveAll();
+                    if (Updater.InstallPending(s, true)) Application.Exit();
+                }
+                else Dialogs.Info(this, $"OK. It installs by itself the next time you close {App.Name}.");
+            }
+            finally { b.Enabled = true; b.Text = old; }
         }
 
         void CheckKey()
