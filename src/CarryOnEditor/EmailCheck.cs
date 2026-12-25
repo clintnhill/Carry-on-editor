@@ -220,7 +220,7 @@ namespace CarryOnEditor
         public EmailCheckForm(Settings s)
         {
             settings = s;
-            Text = App.Name + ": email check"; Font = Look.Big; BackColor = Color.White;
+            Text = App.Name + ": email check"; Font = Look.Big; BackColor = Color.White; if (Look.AppIcon != null) Icon = Look.AppIcon;
             Size = new Size(1100, 800); StartPosition = FormStartPosition.CenterParent; MinimizeBox = false;
             Fit.ToScreen(this);
             var top = new Label { Text = "Checking each step of sending email. This takes up to a minute.", Dock = DockStyle.Top, Height = 60, Padding = new Padding(20, 16, 20, 0), Font = Look.Big };

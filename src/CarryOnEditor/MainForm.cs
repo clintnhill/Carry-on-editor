@@ -19,13 +19,13 @@ namespace CarryOnEditor
         readonly TextBox titleBox = new TextBox();
         readonly Label statusLine = new Label();
         readonly LinkLabel showNoteLink = new LinkLabel();
-        readonly Panel notePanel = new Panel();
+        readonly RoundPanel notePanel = new RoundPanel();
         readonly Label noteText = new Label();
         readonly LinkLabel originalLink = new LinkLabel();
         readonly LinkLabel hideLink = new LinkLabel();
-        readonly Panel warnPanel = new Panel();
+        readonly RoundPanel warnPanel = new RoundPanel();
         readonly LinkLabel warnText = new LinkLabel();
-        readonly Panel findBar = new Panel();
+        readonly RoundPanel findBar = new RoundPanel();
         readonly TextBox findBox = new TextBox();
         readonly Label findMsg = new Label();
         readonly ElementHost host = new ElementHost();
@@ -37,6 +37,7 @@ namespace CarryOnEditor
         readonly Timer tick = new Timer { Interval = 15000 };
         readonly Timer saveSoon = new Timer { Interval = 1500 };
         readonly Panel main = new Panel();
+        readonly RoundPanel editorFrame = new RoundPanel();
 
         string currentId;
         bool loading, dirty, showingOriginal, workerBusy;
@@ -49,7 +50,7 @@ namespace CarryOnEditor
             settings = s; filesToAdd = files ?? new string[0];
             Text = App.Name; Font = Look.Big; BackColor = Color.White; AutoScaleMode = AutoScaleMode.Dpi;
             Size = new Size(1440, 960); MinimumSize = new Size(1100, 760); StartPosition = FormStartPosition.CenterScreen; WindowState = FormWindowState.Maximized;
-            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            try { Icon = Look.AppIcon ?? Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             AllowDrop = true;
             Build();
             UpdateBanner();
@@ -79,6 +80,12 @@ namespace CarryOnEditor
             list.Dock = DockStyle.Fill; list.View = View.Details; list.HeaderStyle = ColumnHeaderStyle.None; list.FullRowSelect = true; list.MultiSelect = false;
             list.BorderStyle = BorderStyle.None; list.BackColor = Look.Side; list.Font = new Font("Segoe UI", 16f); list.SmallImageList = Icons.Make(); list.ShowItemToolTips = true; list.HideSelection = false;
             list.Columns.Add("Article", 400);
+            list.OwnerDraw = true;
+            list.DrawColumnHeader += (o, e) => e.DrawDefault = true;
+            list.DrawItem += (o, e) => { };
+            list.DrawSubItem += DrawRow;
+            list.MouseMove += (o, e) => { var it = list.GetItemAt(e.X, e.Y); if (it != hoverItem) { var old = hoverItem; hoverItem = it; if (old != null) list.Invalidate(old.Bounds); if (it != null) list.Invalidate(it.Bounds); } };
+            list.MouseLeave += (o, e) => { if (hoverItem != null) { var old = hoverItem; hoverItem = null; list.Invalidate(old.Bounds); } };
             list.SelectedIndexChanged += (o, e) => { if (list.SelectedItems.Count == 1) Open((string)list.SelectedItems[0].Tag); };
             list.Resize += (o, e) => { if (list.Columns.Count > 0) list.Columns[0].Width = list.ClientSize.Width - 4; };
             var sideButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 140, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, Padding = new Padding(0, 10, 0, 0) };
@@ -101,7 +108,7 @@ namespace CarryOnEditor
             showNoteLink.LinkClicked += (o, e) => { settings.ShowChangeNote = true; settings.Save(); Show(Current()); };
             statusRow.Controls.Add(statusLine); statusRow.Controls.Add(showNoteLink);
 
-            notePanel.Dock = DockStyle.Top; notePanel.BackColor = Look.Note; notePanel.Padding = new Padding(22, 14, 22, 16); notePanel.Visible = false;
+            notePanel.Dock = DockStyle.Top; notePanel.Radius = 16; notePanel.Border = Color.FromArgb(240, 222, 160); notePanel.BackColor = Look.Note; notePanel.Padding = new Padding(22, 14, 22, 16); notePanel.Visible = false;
             var noteHead = new Panel { Dock = DockStyle.Top, Height = 46, BackColor = Look.Note };
             var noteTitle = new Label { Text = "What the editor changed", Dock = DockStyle.Left, AutoSize = true, Font = new Font("Segoe UI Semibold", 20f), ForeColor = Look.Text };
             hideLink.Text = "Hide"; hideLink.Dock = DockStyle.Right; hideLink.AutoSize = true; hideLink.Font = new Font("Segoe UI", 15f); hideLink.Padding = new Padding(18, 6, 0, 0);
@@ -112,7 +119,7 @@ namespace CarryOnEditor
             noteText.Dock = DockStyle.Top; noteText.AutoSize = false; noteText.Font = new Font("Segoe UI", 17f); noteText.ForeColor = Look.Text;
             notePanel.Controls.Add(noteText); notePanel.Controls.Add(noteHead);
 
-            warnPanel.Dock = DockStyle.Top; warnPanel.BackColor = Look.Warn; warnPanel.Padding = new Padding(22, 12, 22, 12); warnPanel.Visible = false;
+            warnPanel.Dock = DockStyle.Top; warnPanel.Radius = 16; warnPanel.Border = Color.FromArgb(248, 190, 190); warnPanel.BackColor = Look.Warn; warnPanel.Padding = new Padding(22, 12, 22, 12); warnPanel.Visible = false;
             warnText.Dock = DockStyle.Fill; warnText.Font = new Font("Segoe UI Semibold", 16f); warnText.ForeColor = Color.FromArgb(127, 29, 29);
             warnText.LinkColor = Look.Accent; warnText.ActiveLinkColor = Look.Accent;
             warnText.LinkClicked += (o, e) => FindName((string)e.Link.LinkData);
@@ -128,17 +135,22 @@ namespace CarryOnEditor
             editor.TextChanged += (o, e) => OnTyped();
             editor.PreviewKeyDown += EditorKeyDown;
             host.Dock = DockStyle.Fill; host.Child = editor;
+            editor.BorderThickness = new System.Windows.Thickness(0);
+            editorFrame.Dock = DockStyle.Fill; editorFrame.BackColor = Color.White; editorFrame.Border = Look.Line; editorFrame.Radius = 16; editorFrame.Padding = new Padding(8, 8, 4, 8); editorFrame.Focus = host;
+            editorFrame.Controls.Add(host);
+            editor.GotKeyboardFocus += (o, e) => editorFrame.Invalidate(); editor.LostKeyboardFocus += (o, e) => editorFrame.Invalidate();
             editor.IsInactiveSelectionHighlightEnabled = true;
 
             // Find (Ctrl+F)
-            findBar.Dock = DockStyle.Top; findBar.Height = 64; findBar.Visible = false; findBar.BackColor = Look.Side; findBar.Padding = new Padding(12, 10, 12, 10);
+            findBar.Dock = DockStyle.Top; findBar.Height = 68; findBar.Radius = 14; findBar.Visible = false; findBar.BackColor = Look.Side; findBar.Padding = new Padding(12, 10, 12, 10);
             var findLabel = new Label { Text = "Find:", AutoSize = true, Location = new Point(14, 18) };
-            findBox.Location = new Point(90, 14); findBox.Width = 420;
+            findBox.Location = new Point(90, 16); findBox.Width = 420;
             findBox.KeyDown += (o, e) => { if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.F3) { e.SuppressKeyPress = true; FindNext(findBox.Text); } else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; HideFind(); } };
             var findNext = Look.MakeButton("Find next", "", 140); findNext.Height = 44; findNext.Font = Look.Small; findNext.Location = new Point(524, 10); findNext.Click += (o, e) => FindNext(findBox.Text);
             var findClose = Look.MakeButton("Close", "", 100); findClose.Height = 44; findClose.Font = Look.Small; findClose.Location = new Point(678, 10); findClose.Click += (o, e) => HideFind();
             findMsg.AutoSize = true; findMsg.Location = new Point(796, 18); findMsg.ForeColor = Look.Muted;
             findBar.Controls.AddRange(new Control[] { findLabel, findBox, findNext, findClose, findMsg });
+            Round.Frame(findBox, 10);
             KeyPreview = true;
 
             actions.Dock = DockStyle.Bottom; actions.Height = 84; actions.Padding = new Padding(0, 20, 0, 0); actions.WrapContents = false;
@@ -149,7 +161,7 @@ namespace CarryOnEditor
             copyBtn = Look.MakeButton("Copy all", "", 140); copyBtn.Click += (o, e) => CopyAll();
             actions.Controls.AddRange(new Control[] { sendBtn, publishBtn, takeBackBtn, wordBtn, copyBtn });
 
-            main.Controls.Add(host); main.Controls.Add(findBar); main.Controls.Add(gap2); main.Controls.Add(warnPanel); main.Controls.Add(gap1); main.Controls.Add(notePanel);
+            main.Controls.Add(editorFrame); main.Controls.Add(findBar); main.Controls.Add(gap2); main.Controls.Add(warnPanel); main.Controls.Add(gap1); main.Controls.Add(notePanel);
             main.Controls.Add(statusRow); main.Controls.Add(rule); main.Controls.Add(titleBox); main.Controls.Add(actions);
 
             bar.Font = new Font("Segoe UI", 14f); bar.SizingGrip = false;
@@ -157,9 +169,9 @@ namespace CarryOnEditor
             bar.Items.AddRange(new ToolStripItem[] { barMsg, barWords, barOnline });
 
             Controls.Add(main); Controls.Add(side); Controls.Add(bar); Controls.Add(banner);
-            var gear = new Button { Text = "\u2699  Settings", Font = new Font("Segoe UI Symbol", 17f), ForeColor = Color.White, BackColor = Color.FromArgb(20, 36, 24), FlatStyle = FlatStyle.Flat, Size = new Size(200, 60), Cursor = Cursors.Hand, Anchor = AnchorStyles.Top | AnchorStyles.Right };
-            gear.FlatAppearance.BorderColor = Color.FromArgb(128, 135, 88); gear.FlatAppearance.MouseOverBackColor = Color.FromArgb(52, 74, 40);
+            var gear = new RoundButton { Text = "\u2699  Settings", Font = new Font("Segoe UI Symbol", 17f), ForeColor = Color.White, BackColor = Color.FromArgb(20, 36, 24), Border = Color.FromArgb(128, 135, 88), Radius = 16, Size = new Size(200, 60), Cursor = Cursors.Hand, Anchor = AnchorStyles.Top | AnchorStyles.Right };
             gear.Location = new Point(banner.Width - gear.Width - 24, 22);
+            gear.Region = new Region(Round.Path(new RectangleF(0, 0, gear.Width, gear.Height), 16));
             gear.Click += (o, e) => OpenSettings();
             banner.Controls.Add(gear);
             banner.Resize += (o, e) => gear.Location = new Point(banner.Width - gear.Width - 24, 22);
@@ -168,6 +180,33 @@ namespace CarryOnEditor
 
             tick.Tick += (o, e) => OnTick();
             saveSoon.Tick += (o, e) => { saveSoon.Stop(); SaveCurrent(); };
+        }
+
+        ListViewItem hoverItem;
+        Font boldRow;
+
+        // Each article row: a rounded highlight when picked or under the mouse, the status icon, then the title.
+        void DrawRow(object sender, DrawListViewSubItemEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var bg = new SolidBrush(Look.Side)) g.FillRectangle(bg, e.Bounds);
+            var r = new RectangleF(e.Bounds.X + 2, e.Bounds.Y + 3, e.Bounds.Width - 6, e.Bounds.Height - 6);
+            if (e.Item.Selected || e.Item == hoverItem)
+                using (var path = Round.Path(r, 12))
+                using (var b = new SolidBrush(e.Item.Selected ? Look.Selected : Color.FromArgb(232, 234, 238))) g.FillPath(b, path);
+            if (e.Item.Selected)
+                using (var bar = Round.Path(new RectangleF(r.X + 4, r.Y + 10, 5, r.Height - 20), 2.5f))
+                using (var b = new SolidBrush(Look.Accent)) g.FillPath(b, bar);
+            var img = list.SmallImageList;
+            int ix = e.Bounds.X + 12;
+            if (img != null && !string.IsNullOrEmpty(e.Item.ImageKey) && img.Images.ContainsKey(e.Item.ImageKey))
+                g.DrawImage(img.Images[e.Item.ImageKey], ix, e.Bounds.Y + (e.Bounds.Height - img.ImageSize.Height) / 2);
+            else if (img != null && e.Item.ImageIndex >= 0 && e.Item.ImageIndex < img.Images.Count)
+                g.DrawImage(img.Images[e.Item.ImageIndex], ix, e.Bounds.Y + (e.Bounds.Height - img.ImageSize.Height) / 2);
+            var tr = new Rectangle(ix + 54, e.Bounds.Y, e.Bounds.Right - ix - 62, e.Bounds.Height);
+            TextRenderer.DrawText(g, e.Item.Text, e.Item.Selected ? (boldRow ?? (boldRow = new Font(list.Font, FontStyle.Bold))) : list.Font, tr, e.Item.ForeColor == Color.Empty || e.Item.ForeColor == list.ForeColor ? Look.Text : e.Item.ForeColor,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
         }
 
         void SizeNote()
@@ -451,6 +490,7 @@ namespace CarryOnEditor
                 var cancel = Look.MakeButton("Don't send"); cancel.DialogResult = DialogResult.Cancel;
                 row.Controls.Add(send); row.Controls.Add(cancel);
                 f.Controls.Add(bodyBox); f.Controls.Add(subj); f.Controls.Add(info); f.Controls.Add(row);
+                Round.Frame(subj, 10); Round.Frame(bodyBox, 12);
                 f.AcceptButton = send; f.CancelButton = cancel;
                 return (f.ShowDialog(this) == DialogResult.OK, subj.Text, bodyBox.Text);
             }

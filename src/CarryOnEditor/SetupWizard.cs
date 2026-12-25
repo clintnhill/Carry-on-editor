@@ -30,7 +30,7 @@ namespace CarryOnEditor
         public SetupWizard(Settings settings)
         {
             s = settings;
-            Text = "Set up " + App.Name; Font = Body; BackColor = Color.White; AutoScaleMode = AutoScaleMode.Dpi;
+            Text = "Set up " + App.Name; Font = Body; BackColor = Color.White; if (Look.AppIcon != null) Icon = Look.AppIcon; AutoScaleMode = AutoScaleMode.Dpi;
             Size = new Size(1180, 860); StartPosition = FormStartPosition.CenterParent; FormBorderStyle = FormBorderStyle.Sizable; MinimizeBox = false; Fit.ToScreen(this);
             var banner = new CamoBanner { Title = "Set up " + App.Name, Subtitle = "A few questions, one at a time." };
             var bar = new Panel { Dock = DockStyle.Bottom, Height = 96, BackColor = Color.FromArgb(249, 250, 251) };
@@ -128,7 +128,7 @@ namespace CarryOnEditor
                 useDrive.Enabled = drive;
                 useDocs = Radio(p, ref y, "This laptop: " + Store.DocumentsFallback, !useDrive.Checked && string.Equals(Store.DataDir, Store.DocumentsFallback, StringComparison.OrdinalIgnoreCase));
                 useOther = Radio(p, ref y, "Somewhere else:", !useDrive.Checked && !useDocs.Checked);
-                other = Box(p, y, useOther.Checked ? Store.DataDir : ""); other.Left = 40; other.Width = 760;
+                other = Box(p, y, useOther.Checked ? Store.DataDir : "", false, 40, 760);
                 var browse = Look.MakeButton("Choose...", "", 160); browse.Location = new Point(820, y - 4);
                 browse.Click += (o, e) => { using (var d = new FolderBrowserDialog()) if (d.ShowDialog(this) == DialogResult.OK) { other.Text = d.SelectedPath; useOther.Checked = true; } };
                 p.Controls.Add(browse);
@@ -160,10 +160,11 @@ namespace CarryOnEditor
             return y + l.GetPreferredSize(new Size(1040, 0)).Height + 14;
         }
 
-        TextBox Box(Panel p, int y, string value, bool secret = false)
+        TextBox Box(Panel p, int y, string value, bool secret = false, int x = 0, int width = 820)
         {
-            var t = new TextBox { Location = new Point(0, y), Width = 820, Font = new Font("Segoe UI", 18f), Text = value ?? "", UseSystemPasswordChar = secret };
+            var t = new TextBox { Location = new Point(x, y), Width = width, Font = new Font("Segoe UI", 18f), Text = value ?? "", UseSystemPasswordChar = secret };
             p.Controls.Add(t);
+            Round.Frame(t, 10);
             return t;
         }
 
@@ -172,6 +173,7 @@ namespace CarryOnEditor
             p.Controls.Add(new Label { Text = label, Location = new Point(0, y + 6), AutoSize = true, Font = Look.Small });
             var t = new TextBox { Location = new Point(220, y), Width = 560, Text = value ?? "", UseSystemPasswordChar = secret, Font = Look.Small };
             p.Controls.Add(t);
+            Round.Frame(t, 10);
             y += 52;
             return t;
         }

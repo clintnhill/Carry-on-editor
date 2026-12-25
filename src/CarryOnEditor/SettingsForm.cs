@@ -23,7 +23,7 @@ namespace CarryOnEditor
         {
             s = settings;
             Text = App.Name + " settings"; Font = Look.Big; Size = new Size(1220, 900); MinimumSize = new Size(1000, 760);
-            StartPosition = FormStartPosition.CenterParent; BackColor = Color.White; AutoScaleMode = AutoScaleMode.Dpi; Fit.ToScreen(this);
+            StartPosition = FormStartPosition.CenterParent; BackColor = Color.White; AutoScaleMode = AutoScaleMode.Dpi; Fit.ToScreen(this); if (Look.AppIcon != null) Icon = Look.AppIcon;
             tabs.Dock = DockStyle.Fill; tabs.Font = new Font("Segoe UI Semibold", 15f); tabs.Padding = new Point(18, 8);
             tabs.TabPages.Add(SetupTab());
             tabs.TabPages.Add(EmailTab());
@@ -50,6 +50,7 @@ namespace CarryOnEditor
             parent.Controls.Add(new Label { Text = label, Location = new Point(24, y + 6), AutoSize = true, ForeColor = Look.Text });
             var t = new TextBox { Location = new Point(330, y), Width = width, Text = value ?? "", UseSystemPasswordChar = secret };
             parent.Controls.Add(t);
+            Round.Frame(t, 10);
             y += 54;
             return t;
         }
@@ -146,7 +147,7 @@ namespace CarryOnEditor
             subject = Field(page, "Subject", ref y, s.EmailSubject);
             page.Controls.Add(new Label { Text = "Message", Location = new Point(24, y + 6), AutoSize = true });
             emailBody = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true, Location = new Point(330, y), Size = new Size(800, 300), Font = new Font("Segoe UI", 16f), Text = App.Windows(s.EmailBody) };
-            page.Controls.Add(emailBody); y += 312;
+            page.Controls.Add(emailBody); Round.Frame(emailBody, 12); y += 312;
             page.Controls.Add(new Label { Text = "{PublisherName}, {Paper}, {Title} and {SenderName} are filled in by themselves.", Location = new Point(330, y), AutoSize = true, ForeColor = Look.Muted, Font = Look.Small }); y += 40;
             var reset = Look.MakeButton("Reset to default", "", 220); reset.Location = new Point(330, y);
             reset.Click += (o, e) => emailBody.Text = App.Windows(Settings.DefaultEmailBody);
@@ -182,7 +183,7 @@ namespace CarryOnEditor
             };
             row.Controls.Add(load);
             row.Controls.Add(r);
-            page.Controls.Add(t); page.Controls.Add(tip); page.Controls.Add(row);
+            page.Controls.Add(t); page.Controls.Add(tip); page.Controls.Add(row); Round.Frame(t, 12);
             box = t;
             return page;
         }

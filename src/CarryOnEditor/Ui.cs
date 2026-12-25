@@ -25,19 +25,182 @@ namespace CarryOnEditor
         public static readonly Color Line = Color.FromArgb(209, 213, 219);
         public static readonly Color Forest = Color.FromArgb(34, 70, 42);
 
+        public static readonly Color Selected = Color.FromArgb(219, 234, 254);
+        public static readonly Color Field = Color.FromArgb(252, 252, 250);
+
+        static Icon icon;
+        // The app's own multi-size icon (crisp in the taskbar and title bar).
+        public static Icon AppIcon
+        {
+            get
+            {
+                if (icon != null) return icon;
+                try { using (var st = typeof(Look).Assembly.GetManifestResourceStream("app.ico")) icon = new Icon(st); } catch { }
+                return icon;
+            }
+        }
+
+        public static Bitmap AppImage(int px)
+        {
+            try
+            {
+                using (var st = typeof(Look).Assembly.GetManifestResourceStream("mark.png"))
+                using (var img = Image.FromStream(st))
+                {
+                    var b = new Bitmap(px, px);
+                    using (var g = Graphics.FromImage(b)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(img, 0, 0, px, px); }
+                    return b;
+                }
+            }
+            catch { return null; }
+        }
+
         public static Button MakeButton(string text, string style = "", int minWidth = 180)
         {
-            var b = new Button { Text = text, Font = Button, Height = 62, AutoSize = false, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Margin = new Padding(0, 0, 14, 0), UseVisualStyleBackColor = false };
-            b.Width = Math.Max(minWidth, TextRenderer.MeasureText(text, Button).Width + 44);
-            if (style == "primary") { b.BackColor = Accent; b.ForeColor = Color.White; b.FlatAppearance.BorderSize = 0; }
-            else if (style == "publish") { b.BackColor = Publish; b.ForeColor = Color.White; b.FlatAppearance.BorderSize = 0; }
-            else { b.BackColor = Color.White; b.ForeColor = Text; b.FlatAppearance.BorderColor = Line; }
+            var b = new RoundButton { Text = text, Font = Button, Height = 62, AutoSize = false, Cursor = Cursors.Hand, Margin = new Padding(0, 0, 14, 0) };
+            b.Width = Math.Max(minWidth, TextRenderer.MeasureText(text, Button).Width + 48);
+            if (style == "primary") { b.BackColor = Accent; b.ForeColor = Color.White; }
+            else if (style == "publish") { b.BackColor = Publish; b.ForeColor = Color.White; }
+            else { b.BackColor = Color.White; b.ForeColor = Text; b.Border = Line; }
             return b;
         }
 
         public static void Retext(Button b, string text, int minWidth = 180)
         {
             b.Text = text; b.Width = Math.Max(minWidth, TextRenderer.MeasureText(text, Button).Width + 44);
+        }
+    }
+
+    public static class Round
+    {
+        public static GraphicsPath Path(RectangleF r, float radius)
+        {
+            var p = new GraphicsPath();
+            float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+            if (d <= 1) { p.AddRectangle(r); return p; }
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        public static Color Mix(Color a, Color b, double t) =>
+            Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+
+        // Puts a text box inside a rounded frame in the same spot. The text box keeps working as before.
+        public static Control Frame(TextBox t, int radius = 12)
+        {
+            var parent = t.Parent;
+            var box = new RoundPanel { Radius = radius, Border = Look.Line, Focus = t, BackColor = Color.White };
+            t.BorderStyle = BorderStyle.None; t.BackColor = Color.White;
+            if (t.Dock != DockStyle.None)
+            {
+                box.Dock = t.Dock; t.Dock = DockStyle.Fill; box.Padding = new Padding(14, 10, 6, 10);
+            }
+            else
+            {
+                int line = Math.Max(t.PreferredHeight, TextRenderer.MeasureText("Ag", t.Font).Height + 2);
+                int h = t.Multiline ? t.Height : Math.Max(line, t.Height);
+                box.Location = new Point(t.Left, t.Top - 4); box.Size = new Size(t.Width, h + 18); box.Anchor = t.Anchor;
+                t.Width = box.Width - 24;
+                if (t.Multiline) { t.Location = new Point(14, 9); t.Height = box.Height - 18; }
+                else
+                {
+                    t.Location = new Point(14, (box.Height - t.Height) / 2);
+                    t.SizeChanged += (o, e) =>
+                    {
+                        if (box.Height < t.Height + 18) box.Height = t.Height + 18;
+                        t.Top = (box.Height - t.Height) / 2;
+                    };
+                }
+                t.Anchor = t.Multiline ? AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right : AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            }
+            box.Visible = t.Visible;
+            if (parent != null)
+            {
+                int idx = parent.Controls.GetChildIndex(t);
+                parent.Controls.Remove(t); parent.Controls.Add(box); parent.Controls.SetChildIndex(box, idx);
+            }
+            box.Controls.Add(t);
+            t.GotFocus += (o, e) => box.Invalidate(); t.LostFocus += (o, e) => box.Invalidate();
+            return box;
+        }
+    }
+
+    // A panel with rounded corners. Corners show the parent's color; Border draws an outline.
+    public class RoundPanel : Panel
+    {
+        public int Radius = 14;
+        public Color Border = Color.Empty;
+        public Control Focus;
+        public RoundPanel() { DoubleBuffered = true; ResizeRedraw = true; SetStyle(ControlStyles.SupportsTransparentBackColor, true); }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Parent?.BackColor ?? Color.White);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            bool focused = Focus != null && Focus.ContainsFocus;
+            float inset = Border.IsEmpty && !focused ? 0 : 1.5f;
+            using (var path = Round.Path(new RectangleF(inset, inset, Width - 1 - inset * 2, Height - 1 - inset * 2), Radius))
+            {
+                using (var b = new SolidBrush(BackColor)) g.FillPath(b, path);
+                if (focused) using (var pen = new Pen(Look.Accent, 2.5f)) g.DrawPath(pen, path);
+                else if (!Border.IsEmpty) using (var pen = new Pen(Border, 1.5f)) g.DrawPath(pen, path);
+            }
+        }
+    }
+
+    // A button with rounded corners, a hover color and a pressed color.
+    public class RoundButton : Button
+    {
+        public int Radius = 14;
+        public Color Border = Color.Empty;
+        bool hover, down;
+
+        public RoundButton()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            FlatStyle = FlatStyle.Flat; FlatAppearance.BorderSize = 0; UseVisualStyleBackColor = false;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+        protected override void OnPaintBackground(PaintEventArgs e) { }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Parent?.BackColor ?? Color.White);
+            try { ButtonRenderer.DrawParentBackground(g, ClientRectangle, this); } catch { }
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            bool light = BackColor.GetBrightness() > 0.85f;
+            Color fill = BackColor, text = ForeColor, edge = Border;
+            if (!Enabled) { fill = Look.Side; text = Look.Muted; edge = Look.Line; }
+            else if (down) fill = light ? Color.FromArgb(229, 231, 235) : Round.Mix(BackColor, Color.Black, 0.22);
+            else if (hover) fill = light ? Color.FromArgb(243, 244, 246) : Round.Mix(BackColor, Color.Black, 0.12);
+            var r = new RectangleF(1, 1, Width - 3, Height - 3);
+            // soft shadow under colored buttons
+            if (Enabled && !light && !down)
+                using (var sp = Round.Path(new RectangleF(1, 3, Width - 3, Height - 4), Radius))
+                using (var sb = new SolidBrush(Color.FromArgb(40, 0, 0, 0))) g.FillPath(sb, sp);
+            using (var path = Round.Path(r, Radius))
+            {
+                using (var b = new SolidBrush(fill)) g.FillPath(b, path);
+                if (!edge.IsEmpty) using (var pen = new Pen(hover && Enabled ? Look.Muted : edge, 1.5f)) g.DrawPath(pen, path);
+                if (Focused && ShowFocusCues)
+                    using (var fr = Round.Path(new RectangleF(4, 4, Width - 9, Height - 9), Math.Max(4, Radius - 3)))
+                    using (var pen = new Pen(light ? Look.Accent : Color.FromArgb(200, 255, 255, 255), 2f) { DashStyle = DashStyle.Solid }) g.DrawPath(pen, fr);
+            }
+            TextRenderer.DrawText(g, Text, Font, Rectangle.Round(r), text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
         }
     }
 
@@ -62,7 +225,7 @@ namespace CarryOnEditor
         public static int Show(IWin32Window owner, string text, params string[] buttons)
         {
             if (buttons.Length == 0) buttons = new[] { "OK" };
-            using (var f = new Form { Text = App.Name, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, Font = Look.Big, BackColor = Color.White, ShowInTaskbar = owner == null, AutoScaleMode = AutoScaleMode.Dpi })
+            using (var f = new Form { Text = App.Name, ShowIcon = false, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, Font = Look.Big, BackColor = Color.White, ShowInTaskbar = owner == null, AutoScaleMode = AutoScaleMode.Dpi })
             {
                 var label = new Label { Text = text, Font = new Font("Segoe UI", 18f), ForeColor = Look.Text, Location = new Point(32, 28), MaximumSize = new Size(700, 0), AutoSize = true };
                 f.Controls.Add(label);
@@ -91,7 +254,7 @@ namespace CarryOnEditor
     // Woodland camo drawn in code, with a dark band behind the title so the white text stays readable.
     public class CamoBanner : Panel
     {
-        Bitmap camo;
+        Bitmap camo, mark;
         public string Title = App.Name;
         public string Subtitle = "Write it. Polish it. Publish it.";
         static readonly Font TitleFont = new Font("Georgia", 30f, FontStyle.Bold);
@@ -137,11 +300,20 @@ namespace CarryOnEditor
             }
             catch { g.Clear(Look.Forest); }
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
             var size = g.MeasureString(Title, TitleFont);
-            int bandW = Math.Min(Width - 20, (int)size.Width + 70);
-            using (var band = new SolidBrush(Color.FromArgb(205, 20, 36, 24))) g.FillRectangle(band, 0, 0, bandW, Height);
-            g.DrawString(Title, TitleFont, Brushes.White, 30, 10);
-            using (var sub = new SolidBrush(Color.FromArgb(220, 232, 214))) g.DrawString(Subtitle, SubFont, sub, 33, 62);
+            if (mark == null) mark = Look.AppImage(64);
+            int tx = mark != null ? 112 : 30;
+            int bandW = Math.Min(Width - 20, (int)size.Width + tx + 44);
+            using (var band = new SolidBrush(Color.FromArgb(205, 20, 36, 24)))
+            using (var path = Round.Path(new RectangleF(-30, -30, bandW + 30, Height + 30), 26))
+                g.FillPath(band, path);
+            if (mark != null) g.DrawImage(mark, 30, (Height - 64) / 2, 64, 64);
+            g.DrawString(Title, TitleFont, Brushes.White, tx, 10);
+            using (var sub = new SolidBrush(Color.FromArgb(220, 232, 214))) g.DrawString(Subtitle, SubFont, sub, tx + 3, 62);
+            // soft shadow along the bottom edge
+            using (var sh = new LinearGradientBrush(new Rectangle(0, Height - 8, Width, 8), Color.FromArgb(0, 0, 0, 0), Color.FromArgb(70, 0, 0, 0), LinearGradientMode.Vertical))
+                g.FillRectangle(sh, 0, Height - 8, Width, 8);
         }
     }
 
@@ -150,17 +322,18 @@ namespace CarryOnEditor
         // Draft gray dot, With the editor amber clock, Edited green check, Published blue envelope, Problem red "!".
         public static ImageList Make()
         {
-            var list = new ImageList { ImageSize = new Size(40, 40), ColorDepth = ColorDepth.Depth32Bit };
+            var list = new ImageList { ImageSize = new Size(44, 56), ColorDepth = ColorDepth.Depth32Bit };
             foreach (var kind in new[] { "Draft", "Queued", "Edited", "Published", "Problem", "Changed" }) list.Images.Add(kind, Draw(kind));
             return list;
         }
 
         static Bitmap Draw(string kind)
         {
-            var bmp = new Bitmap(40, 40);
+            var bmp = new Bitmap(44, 56);
             using (var g = Graphics.FromImage(bmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TranslateTransform(2, 8);
                 var col = kind == "Queued" ? Color.FromArgb(245, 158, 11) : kind == "Edited" ? Look.Publish : kind == "Published" ? Look.Accent : kind == "Problem" ? Color.FromArgb(220, 38, 38) : kind == "Changed" ? Color.FromArgb(156, 163, 175) : Look.Line;
                 using (var b = new SolidBrush(col)) g.FillEllipse(b, 6, 6, 28, 28);
                 using (var pen = new Pen(Color.White, 3.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
