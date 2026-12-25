@@ -1,31 +1,39 @@
 <#
-  Common.ps1: shared pieces for Article Editor (edits with Google's free Gemini tier).
+  Common.ps1: shared pieces for Carry-on Editor (edits with Google's free Gemini tier).
   Dot-sourced by ChatGPTEditor.ps1 (the writing app) and Background.ps1 (edits waiting
   articles and checks for updates, with no window).
   Runs on Windows PowerShell 5.1, which ships with Windows 10 and 11.
 #>
 
 $ErrorActionPreference = 'Stop'
-$ProgramVersion = '2.0.0'
+$ProgramVersion = '2.1.0'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$AppName          = 'Article Editor'
-$AppDir           = Join-Path $env:LOCALAPPDATA 'ChatGPTEditor'
+$AppName          = 'Carry-on Editor'
+# The program folder is wherever this file lives (new installs: %LOCALAPPDATA%\CarryOnEditor;
+# copies installed before the rename keep working from %LOCALAPPDATA%\ChatGPTEditor).
+$AppDir           = Join-Path $env:LOCALAPPDATA 'CarryOnEditor'
+if ($PSScriptRoot -and (Split-Path -Leaf $PSScriptRoot) -in @('CarryOnEditor', 'ChatGPTEditor')) { $AppDir = $PSScriptRoot }
 $ConfigPath       = Join-Path $AppDir 'config.json'
 $InstructionsPath = Join-Path $AppDir 'instructions.txt'
 $LogPath          = Join-Path $AppDir 'log.txt'
-$LauncherPath     = Join-Path $AppDir 'ChatGPTEditor.exe'
-$AppUserModelId   = 'ChatGPTEditor.Writer'
+$LauncherPath     = Join-Path $AppDir 'CarryOnEditor.exe'
+if (-not (Test-Path -LiteralPath $LauncherPath) -and (Test-Path -LiteralPath (Join-Path $AppDir 'ChatGPTEditor.exe'))) { $LauncherPath = Join-Path $AppDir 'ChatGPTEditor.exe' }
+$AppUserModelId   = 'CarryOnEditor.Writer'
+if ((Split-Path -Leaf $AppDir) -eq 'ChatGPTEditor') { $AppUserModelId = 'ChatGPTEditor.Writer' }
 $StatePath        = Join-Path $AppDir 'state.json'
 $VersionPath      = Join-Path $AppDir 'version.json'
 $UpdateFlagPath   = Join-Path $AppDir 'updating.flag'
 
 # The writer's articles live in Documents so they can find them (and so OneDrive backs them up if it's on).
-$DataDir     = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Article Editor'
+$DataDir     = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Carry-on Editor'
+# Copies installed before the rename keep using their old folder until setup moves it.
+$__oldData  = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Article Editor'
+if (-not (Test-Path -LiteralPath $DataDir) -and (Test-Path -LiteralPath $__oldData)) { $DataDir = $__oldData }
 $ArticlesDir = Join-Path $DataDir 'Articles'
 $SentDir     = Join-Path $DataDir 'Sent copies'
 $DeletedDir  = Join-Path $DataDir 'Deleted'
@@ -206,7 +214,7 @@ function Use-Lock([string]$Name, [scriptblock]$Body, [int]$TimeoutMs = 15000) {
             if ($_.Exception -is [System.Threading.AbandonedMutexException] -or $_.Exception.InnerException -is [System.Threading.AbandonedMutexException]) { $__have = $true }
             else { throw }
         }
-        if (-not $__have) { throw 'Article Editor is busy for a moment. Please try again.' }
+        if (-not $__have) { throw 'Carry-on Editor is busy for a moment. Please try again.' }
         & $Body
     } finally {
         if ($__have) { $__mutex.ReleaseMutex() }
@@ -234,7 +242,7 @@ function Exit-Lock($Mutex) {
 
 # ---------------------------------------------------------------- the article store
 #
-# One JSON file per article in Documents\Article Editor\Articles.
+# One JSON file per article in Documents\Carry-on Editor\Articles.
 # Status is one of:
 #   Draft      the writer is writing it
 #   Queued     sent to the editor; goes to Gemini as soon as the laptop is online

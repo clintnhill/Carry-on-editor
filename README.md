@@ -1,4 +1,4 @@
-# Article Editor (Carry On Editor)
+# Carry-on Editor
 
 A simple Windows writing app for a newspaper columnist, in extra large type. Write each article with or without the internet. Two buttons do the rest:
 
@@ -20,7 +20,7 @@ Runs on Windows PowerShell 5.1, which ships with Windows 10 and 11. Nothing else
 | `Common.ps1` | Shared code (articles, Word files, Gemini, email, publishing) |
 | `instructions.txt` | The editing request sent to Gemini. `{Title}`, `{Writer}` and `{VoiceGuide}` are filled in. Keep the `===== NOTES FOR THE WRITER =====` line, which is how the app separates the note from the article |
 | `version.json` | The version and file list the updater reads (made by `tools/make-version.py`) |
-| `Install-ArticleEditor.ps1`, `Install Article Editor.cmd` | Setup from a folder |
+| `Install-CarryOnEditor.ps1`, `Install Carry-on Editor.cmd` | Setup from a folder |
 | `installer/` | NSIS script and camo pictures for the Windows setup program |
 | `tools/` | `make-version.py` (for updates) and `make-installer-art.py` |
 
@@ -28,14 +28,14 @@ Runs on Windows PowerShell 5.1, which ships with Windows 10 and 11. Nothing else
 
 ## Install
 
-**Setup program:** download `ArticleEditorSetup.exe` from this repository's Releases page (GitHub builds it automatically whenever `version.json` gets a new version). To add the writer's voice guide, put `voice.txt` in the same folder as the setup program before running it. To build it yourself instead, `makensis -DVOICE=/path/to/voice.txt installer/ArticleEditorSetup.nsi` (NSIS 3; leave out `-DVOICE=...` to build without a voice guide). It writes `dist/ArticleEditorSetup.exe`. Copy that to the laptop, sign in to Windows as the writer and double-click it. No admin rights needed.
+**Setup program:** download `CarryOnEditorSetup.exe` from this repository's Releases page (direct link: https://github.com/clintnhill/Carry-on-editor/releases/latest/download/CarryOnEditorSetup.exe) (GitHub builds it automatically whenever `version.json` gets a new version). To add the writer's voice guide, put `voice.txt` in the same folder as the setup program before running it. To build it yourself instead, `makensis -DVOICE=/path/to/voice.txt installer/CarryOnEditorSetup.nsi` (NSIS 3; leave out `-DVOICE=...` to build without a voice guide). It writes `dist/CarryOnEditorSetup.exe`. Copy that to the laptop, sign in to Windows as the writer and double-click it. No admin rights needed.
 
 1. The first page explains what it does. The second has a link to Google AI Studio to get the free Gemini key.
 2. Click **Install**. A setup window asks for the key, the writer's name, the publisher's email, how email is sent and the update settings. When it says "All set", press Enter.
-3. **Article Editor** appears on the desktop, in the Start menu and under right-click > Send to.
-4. To remove it: Settings > Apps > Installed apps > Article Editor > Uninstall. Articles stay in Documents.
+3. **Carry-on Editor** appears on the desktop, in the Start menu and under right-click > Send to.
+4. To remove it: Settings > Apps > Installed apps > Carry-on Editor > Uninstall. Articles stay in Documents.
 
-The setup program isn't code-signed. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**. If Smart App Control blocks it, there's no way past that: use the folder install instead (`Install Article Editor.cmd`).
+The setup program isn't code-signed, so Windows SmartScreen and some antivirus programs (McAfee, for one) may warn about it or block it the first time. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**. If Smart App Control blocks it, there's no way past that: use the folder install instead (`Install Carry-on Editor.cmd`).
 
 **Email:** Outlook (classic) opens a ready email for the writer to send. Sending straight from their account (SMTP) sends in one click; Gmail and Google Workspace need an app password. Or any mail program: the email opens and they drag the file in.
 
@@ -56,8 +56,8 @@ Google limits free keys per minute and per day (see https://aistudio.google.com/
 
 ## Where things are
 
-- Articles: `Documents\Article Editor\Articles`. Deleted ones: `Documents\Article Editor\Deleted`. Published Word files: `Documents\Article Editor\Sent copies`.
-- Program, settings and log: `%LOCALAPPDATA%\ChatGPTEditor` (`config.json`, `log.txt`). The Gemini key, email password and GitHub token are encrypted with Windows DPAPI.
+- Articles: `Documents\Carry-on Editor\Articles`. Deleted ones: `Documents\Carry-on Editor\Deleted`. Published Word files: `Documents\Carry-on Editor\Sent copies`.
+- Program, settings and log: `%LOCALAPPDATA%\CarryOnEditor` (`config.json`, `log.txt`). The Gemini key, email password and GitHub token are encrypted with Windows DPAPI.
 - `Model` in config.json: `gemini-3.5-flash-lite` by default. Google retires models over time; if editing says the model isn't available, set a newer free model from https://ai.google.dev/gemini-api/docs/models.
 
 ## Limits
@@ -65,3 +65,7 @@ Google limits free keys per minute and per day (see https://aistudio.google.com/
 - The Word file sent is plain text in a clean layout. Bold, italics and pictures from an imported Word file are not kept.
 - Imports `.docx` and `.txt`.
 - Very long articles can be cut off by the editor. Splitting in two is safest.
+
+## Upgrading from Article Editor
+
+Setup moves an earlier Article Editor install over by itself: settings, keys and the voice guide from `%LOCALAPPDATA%\ChatGPTEditor`, articles from `Documents\Article Editor`, and the old shortcuts, background task and uninstall entry are replaced. A copy that updates itself without running setup again keeps working from its old folders.

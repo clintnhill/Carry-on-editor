@@ -35,7 +35,7 @@ ov = Image.new('RGBA', w.size, (0, 0, 0, 0)); od = ImageDraw.Draw(ov)
 od.rectangle([0, 96, 164, 226], fill=(20, 36, 24, 210))
 w = Image.alpha_composite(w.convert('RGBA'), ov).convert('RGB')
 d = ImageDraw.Draw(w)
-for i, line in enumerate(['Carry On', 'Editor']):
+for i, line in enumerate(['Carry-on', 'Editor']):
     f = font(26)
     tw = d.textlength(line, font=f)
     d.text(((164 - tw) / 2, 112 + i * 40), line, font=f, fill=(255, 255, 255))

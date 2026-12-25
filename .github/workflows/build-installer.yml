@@ -1,4 +1,4 @@
-# Builds ArticleEditorSetup.exe with NSIS and publishes it as a GitHub release
+# Builds CarryOnEditorSetup.exe with NSIS and publishes it as a GitHub release
 # whenever version.json has a version that has no release yet.
 # Bump the version with: python3 tools/make-version.py 2.0.1
 name: Build installer
@@ -38,14 +38,14 @@ jobs:
         if: steps.ver.outputs.exists == 'false'
         run: |
           mkdir -p dist
-          cd installer && makensis -V2 ArticleEditorSetup.nsi
+          cd installer && makensis -V2 CarryOnEditorSetup.nsi
           ls -la ../dist
 
       - name: Publish the release
         if: steps.ver.outputs.exists == 'false'
         run: |
-          gh release create "v${{ steps.ver.outputs.version }}" dist/ArticleEditorSetup.exe \
-            --title "Article Editor ${{ steps.ver.outputs.version }}" \
-            --notes "Download ArticleEditorSetup.exe and double-click it. Windows may say it protected your PC: click More info, then Run anyway. To add a voice and style guide, put voice.txt in the same folder as the setup program before you run it."
+          gh release create "v${{ steps.ver.outputs.version }}" dist/CarryOnEditorSetup.exe \
+            --title "Carry-on Editor ${{ steps.ver.outputs.version }}" \
+            --notes "Download CarryOnEditorSetup.exe and double-click it. Windows may say it protected your PC: click More info, then Run anyway. To add a voice and style guide, put voice.txt in the same folder as the setup program before you run it."
         env:
           GH_TOKEN: ${{ github.token }}

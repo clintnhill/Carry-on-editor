@@ -1,20 +1,20 @@
 <#
-  Installs Article Editor for the current Windows user.
-  Run it by double-clicking "Install Article Editor.cmd" (same folder), signed in as the writer.
+  Installs Carry-on Editor for the current Windows user.
+  Run it by double-clicking "Install Carry-on Editor.cmd" (same folder), signed in as the writer.
   Safe to run again later to change settings: press Enter to keep each current value.
 
   What it does:
-    - Copies the program to %LOCALAPPDATA%\ChatGPTEditor
+    - Copies the program to %LOCALAPPDATA%\CarryOnEditor
     - Asks for a free Gemini API key (from Google AI Studio), the publisher's email and how
       email should be sent
     - Stores the key (and any email password) encrypted for this Windows user only
-    - Builds a small ChatGPTEditor.exe starter so no black PowerShell windows flash up
+    - Builds a small CarryOnEditor.exe starter so no black PowerShell windows flash up
     - Adds a background task (at sign-in and every 15 minutes) that sends waiting articles to
       the editor and checks GitHub for updates
-    - Puts "Article Editor" on the desktop, in the Start menu and in the right-click "Send to" menu
-  the writer's articles are kept in Documents\Article Editor. Removing the program leaves them there.
+    - Puts "Carry-on Editor" on the desktop, in the Start menu and in the right-click "Send to" menu
+  the writer's articles are kept in Documents\Carry-on Editor. Removing the program leaves them there.
 
-  To remove it:  Install Article Editor.cmd -Uninstall
+  To remove it:  Install Carry-on Editor.cmd -Uninstall
 #>
 param(
     [switch]$Uninstall,
@@ -34,20 +34,21 @@ trap {
 }
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$AppDir       = Join-Path $env:LOCALAPPDATA 'ChatGPTEditor'
+$AppDir       = Join-Path $env:LOCALAPPDATA 'CarryOnEditor'
+$OldAppDir    = Join-Path $env:LOCALAPPDATA 'ChatGPTEditor'   # before the rename to Carry-on Editor
 $ConfigPath   = Join-Path $AppDir 'config.json'
 $SourceDir    = Split-Path -Parent $MyInvocation.MyCommand.Path
-$ShortcutName = 'Article Editor.lnk'
-$OldShortcuts = @('Desktop', 'SendTo', 'Programs') | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) 'ChatGPT Editor.lnk' }
-$OldDataDir   = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'ChatGPT Editor'
+$ShortcutName = 'Carry-on Editor.lnk'
+$OldShortcuts = @('Desktop', 'SendTo', 'Programs') | ForEach-Object { $f = [Environment]::GetFolderPath($_); (Join-Path $f 'ChatGPT Editor.lnk'); (Join-Path $f 'Article Editor.lnk') }
+$OldDataDirs  = @('Article Editor', 'ChatGPT Editor') | ForEach-Object { Join-Path ([Environment]::GetFolderPath('MyDocuments')) $_ }
 $DesktopLink  = Join-Path ([Environment]::GetFolderPath('Desktop')) $ShortcutName
 $SendToLink   = Join-Path ([Environment]::GetFolderPath('SendTo')) $ShortcutName
 $StartLink    = Join-Path ([Environment]::GetFolderPath('Programs')) $ShortcutName
-$LauncherPath = Join-Path $AppDir 'ChatGPTEditor.exe'
-$TaskName     = 'Article Editor - background'
-$OldTaskNames = @('Article Editor - send scheduled articles', 'ChatGPT Editor - send scheduled articles')
-$AppUserModelId = 'ChatGPTEditor.Writer'
-$DataDir      = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Article Editor'
+$LauncherPath = Join-Path $AppDir 'CarryOnEditor.exe'
+$TaskName     = 'Carry-on Editor - background'
+$OldTaskNames = @('Article Editor - background', 'Article Editor - send scheduled articles', 'ChatGPT Editor - send scheduled articles')
+$AppUserModelId = 'CarryOnEditor.Writer'
+$DataDir      = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Carry-on Editor'
 $ProgramFiles = @('Common.ps1', 'ChatGPTEditor.ps1', 'Background.ps1')
 
 function Write-Step([string]$Text) { Write-Host ''; Write-Host "== $Text" -ForegroundColor Cyan }
@@ -88,23 +89,34 @@ if ($Uninstall) {
     foreach ($t in @($TaskName) + $OldTaskNames) { try { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction Stop; Write-Host 'Removed the background task.' } catch { } }
     foreach ($p in @($DesktopLink, $SendToLink, $StartLink) + $OldShortcuts) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force } }
     if (Test-Path -LiteralPath $AppDir) { Remove-Item -LiteralPath $AppDir -Recurse -Force }
-    Write-Host 'Article Editor has been removed.' -ForegroundColor Green
+    if (Test-Path -LiteralPath $OldAppDir) { Remove-Item -LiteralPath $OldAppDir -Recurse -Force -ErrorAction SilentlyContinue }
+    Write-Host 'Carry-on Editor has been removed.' -ForegroundColor Green
     Write-Host "the writer's articles are still in $DataDir. Delete that folder yourself only if they don't need them." -ForegroundColor Green
     if ($PauseAtEnd) { [void](Read-Host 'Press Enter to close this window') }
     return
 }
 
-Write-Host 'Article Editor setup' -ForegroundColor Green
+Write-Host 'Carry-on Editor setup' -ForegroundColor Green
 Write-Host 'Press Enter to accept the value shown in [brackets].'
 
 # ------------------------------------------------------------ copy files
 
 Write-Step 'Copying the program'
 New-Item -ItemType Directory -Path $AppDir -Force | Out-Null
-if (Get-Process -Name 'powershell' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Article Editor' }) {
-    Write-Host 'Article Editor is open. Close it first (their writing is already saved), then run setup again.' -ForegroundColor Yellow
+if (Get-Process -Name 'powershell' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match '(Article|Carry.on) Editor' }) {
+    Write-Host 'Carry-on Editor is open. Close it first (their writing is already saved), then run setup again.' -ForegroundColor Yellow
     if ($PauseAtEnd) { [void](Read-Host 'Press Enter to close this window') }
     exit 2
+}
+# Moving from before the rename: bring settings, the voice guide and state over from the old folder.
+$movedFromOld = $false
+if ((Test-Path -LiteralPath $OldAppDir) -and ($OldAppDir -ne $AppDir)) {
+    foreach ($n in @('config.json', 'state.json', 'voice.txt', 'instructions.txt', 'log.txt')) {
+        $from = Join-Path $OldAppDir $n; $to = Join-Path $AppDir $n
+        if ((Test-Path -LiteralPath $from) -and -not (Test-Path -LiteralPath $to)) { Copy-Item -LiteralPath $from -Destination $to }
+    }
+    $movedFromOld = $true
+    Write-Host 'Brought the settings over from the old Article Editor folder.'
 }
 foreach ($f in $ProgramFiles) { Copy-Item -LiteralPath (Join-Path $SourceDir $f) -Destination $AppDir -Force }
 Remove-Item -LiteralPath (Join-Path $AppDir 'Send-Scheduled.ps1') -Force -ErrorAction SilentlyContinue
@@ -116,15 +128,17 @@ if (Test-Path -LiteralPath (Join-Path $SourceDir 'voice.txt')) {
     Write-Host 'Added the writer''s voice and style guide.'
 }
 # Earlier test versions kept articles under the old name. Move them over.
-if ((Test-Path -LiteralPath $OldDataDir) -and -not (Test-Path -LiteralPath $DataDir)) {
-    Move-Item -LiteralPath $OldDataDir -Destination $DataDir
+foreach ($old in $OldDataDirs) {
+  if ((Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $DataDir)) {
+    Move-Item -LiteralPath $old -Destination $DataDir
     Write-Host "Moved existing articles to $DataDir"
+  }
 }
 foreach ($p in $OldShortcuts) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force } }
 New-Item -ItemType Directory -Path (Join-Path $DataDir 'Articles') -Force | Out-Null
 $instructionsTarget = Join-Path $AppDir 'instructions.txt'
 $oldStyle = $false
-if (Test-Path -LiteralPath $instructionsTarget) { $oldStyle = (Get-Content -LiteralPath $instructionsTarget -Raw -Encoding UTF8) -match 'edited_text|ARTICLE STARTS|NOTES FOR JEFF' }
+if (Test-Path -LiteralPath $instructionsTarget) { $oldStyle = (Get-Content -LiteralPath $instructionsTarget -Raw -Encoding UTF8) -match 'edited_text|ARTICLE STARTS|NOTES FOR J[E]FF' }
 if ($ResetInstructions -or $oldStyle -or -not (Test-Path -LiteralPath $instructionsTarget)) {
     Copy-Item -LiteralPath (Join-Path $SourceDir 'instructions.txt') -Destination $instructionsTarget -Force
 } else {
@@ -140,7 +154,7 @@ if (Test-Path -LiteralPath $ConfigPath) {
 # ------------------------------------------------------------ Gemini key
 
 Write-Step 'Free Gemini API key'
-Write-Host 'Article Editor uses Google Gemini on its free tier to edit the writer''s articles. No card or billing needed.'
+Write-Host 'Carry-on Editor uses Google Gemini on its free tier to edit the writer''s articles. No card or billing needed.'
 Write-Host 'To get a key:'
 Write-Host '  1. Go to https://aistudio.google.com/apikey and sign in with a Google account.'
 Write-Host '  2. Click "Create API key" (accept the terms if asked), then copy the key.'
@@ -237,7 +251,7 @@ if ($emailMode -eq 'smtp') {
             $client = New-Object System.Net.Mail.SmtpClient($hostName, [int]$port)
             $client.EnableSsl = $true
             $client.Credentials = New-Object System.Net.NetworkCredential($user, (Unprotect-Secret $pwCipher))
-            $client.Send($from, $from, 'Article Editor test', 'If you can read this, Article Editor can send email from this laptop.')
+            $client.Send($from, $from, 'Carry-on Editor test', 'If you can read this, Carry-on Editor can send email from this laptop.')
             $client.Dispose()
             Write-Host "Test email sent to $from." -ForegroundColor Green
         } catch {
@@ -250,7 +264,7 @@ if ($emailMode -eq 'smtp') {
 # ------------------------------------------------------------ updates
 
 Write-Step 'Automatic updates'
-Write-Host 'Article Editor checks its GitHub repository every few hours and updates itself when there is a new version.'
+Write-Host 'Carry-on Editor checks its GitHub repository every few hours and updates itself when there is a new version.'
 Write-Host 'If the repository is private, it needs a read-only GitHub token (a fine-grained token with Contents: Read-only on that one repository).'
 $updateRepo = Ask 'GitHub repository to update from (owner/name, or "none" to turn updates off)' $(if ($old -and $old.UpdateRepo) { $old.UpdateRepo } else { $DefaultUpdateRepo })
 if ($updateRepo -eq 'none') { $updateRepo = '' }
@@ -259,7 +273,7 @@ if ($updateRepo) {
     $tok = Ask-Secret 'GitHub token for a private repository (press Enter to skip if the repository is public)' ([bool]$updateTokenCipher)
     if ($tok) { $updateTokenCipher = ConvertFrom-SecureString $tok }
     try {
-        $h = @{ 'User-Agent' = 'ArticleEditor-Setup'; 'Accept' = 'application/vnd.github.raw' }
+        $h = @{ 'User-Agent' = 'CarryOnEditor-Setup'; 'Accept' = 'application/vnd.github.raw' }
         if ($updateTokenCipher) { $h['Authorization'] = 'Bearer ' + (Unprotect-Secret $updateTokenCipher) }
         Invoke-WebRequest -Uri "https://api.github.com/repos/$updateRepo/contents/version.json?ref=main" -Headers $h -UseBasicParsing -TimeoutSec 30 | Out-Null
         Write-Host 'OK: updates can be read from that repository.' -ForegroundColor Green
@@ -292,7 +306,7 @@ $config | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $ConfigPath -Encodi
 
 # ------------------------------------------------------------ starter program
 
-Write-Step 'Building the Article Editor starter'
+Write-Step 'Building the Carry-on Editor starter'
 # A tiny Windows program that starts the PowerShell scripts with no console window.
 $launcherSource = @'
 using System;
@@ -325,7 +339,7 @@ public static class ChatGPTEditorLauncher {
 '@
 $haveLauncher = $false
 try {
-    $tmpExe = Join-Path $env:TEMP ('ChatGPTEditor_' + [guid]::NewGuid().ToString('N') + '.exe')
+    $tmpExe = Join-Path $env:TEMP ('CarryOnEditor_' + [guid]::NewGuid().ToString('N') + '.exe')
     Add-Type -TypeDefinition $launcherSource -Language CSharp -OutputAssembly $tmpExe -OutputType WindowsApplication
     Copy-Item -LiteralPath $tmpExe -Destination $LauncherPath -Force
     Remove-Item -LiteralPath $tmpExe -Force -ErrorAction SilentlyContinue
@@ -347,7 +361,7 @@ if ($haveLauncher) {
 
 # ------------------------------------------------------------ shortcuts
 
-Write-Step 'Adding Article Editor to the desktop, the Start menu and the Send to menu'
+Write-Step 'Adding Carry-on Editor to the desktop, the Start menu and the Send to menu'
 # Tags each shortcut with the app's id, so the window groups with a pinned taskbar icon.
 $appIdSource = @'
 using System;
@@ -428,17 +442,20 @@ try {
     $every15 = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Days 3650)
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
     $principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
-    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($atLogon, $every15) -Settings $settings -Principal $principal -Description 'Article Editor: sends waiting articles to the editor and checks for updates.' -Force | Out-Null
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($atLogon, $every15) -Settings $settings -Principal $principal -Description 'Carry-on Editor: sends waiting articles to the editor and checks for updates.' -Force | Out-Null
     Write-Host 'OK: runs when the writer signs in and every 15 minutes while the laptop is on.' -ForegroundColor Green
 } catch {
     Write-Host "Couldn't set up the background task ($($_.Exception.Message))." -ForegroundColor Yellow
-    Write-Host 'Edits still happen while the Article Editor window is open. Updates need the task.' -ForegroundColor Yellow
+    Write-Host 'Edits still happen while the Carry-on Editor window is open. Updates need the task.' -ForegroundColor Yellow
 }
 
 Write-Host ''
 Write-Host 'All set.' -ForegroundColor Green
-Write-Host 'Open "Article Editor" from the desktop or the Start menu.'
-Write-Host 'To pin it: open Start, right-click Article Editor, choose Pin to taskbar.'
+if ($movedFromOld) {
+    try { Remove-Item -LiteralPath $OldAppDir -Recurse -Force -ErrorAction Stop } catch { Write-Host "Couldn't remove the old folder $OldAppDir. It's safe to delete it yourself." -ForegroundColor Yellow }
+}
+Write-Host 'Open "Carry-on Editor" from the desktop or the Start menu.'
+Write-Host 'To pin it: open Start, right-click Carry-on Editor, choose Pin to taskbar.'
 Write-Host "the writer's articles are kept in $DataDir"
 Write-Host "Settings: $ConfigPath"
 Write-Host "Editing rules (plain text, safe to change): $instructionsTarget"

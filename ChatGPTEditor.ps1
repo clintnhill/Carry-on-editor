@@ -1,5 +1,5 @@
 <#
-  Article Editor: the writing app.
+  Carry-on Editor: the writing app.
 
   Two buttons do the work:
   - "Send to editor": the article goes to Gemini (Google's free tier) as soon as the laptop is
@@ -11,8 +11,8 @@
 
   Everything saves as you type and works without the internet. Background.ps1 does the edits
   and the update checks with no window.
-  Opening a Word file with it (drag onto the icon, or Send to > Article Editor) adds it as an article.
-  Runs on Windows PowerShell 5.1. Settings are in %LOCALAPPDATA%\ChatGPTEditor\config.json.
+  Opening a Word file with it (drag onto the icon, or Send to > Carry-on Editor) adds it as an article.
+  Runs on Windows PowerShell 5.1. Settings are in %LOCALAPPDATA%\CarryOnEditor\config.json.
 #>
 param(
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -24,14 +24,14 @@ param(
 
 $filesToAdd = @($Paths | Where-Object { $_ -and $_ -notlike 'CGE:*' })
 
-# Lets Windows treat this window and the pinned "Article Editor" icon as the same app on the taskbar.
+# Lets Windows treat this window and the pinned "Carry-on Editor" icon as the same app on the taskbar.
 try {
     Add-Type -Namespace CGE -Name AppId -MemberDefinition '[DllImport("shell32.dll")] public static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string id);'
     [void][CGE.AppId]::SetCurrentProcessExplicitAppUserModelID($AppUserModelId)
 } catch { }
 
 $config = Get-Config
-if (-not $config) { Show-Message "Article Editor isn't set up yet. Run the setup program first." 'Warning'; exit 1 }
+if (-not $config) { Show-Message "Carry-on Editor isn't set up yet. Run the setup program first." 'Warning'; exit 1 }
 Initialize-DataFolders
 
 # ---------------------------------------------------------------- only one copy open at a time
@@ -45,9 +45,9 @@ if (-not $appLock) {
     if ($filesToAdd.Count -gt 0) {
         $added = @()
         foreach ($f in $filesToAdd) { try { $added += (Import-ArticleFromFile $f).Title } catch { Show-Message $_.Exception.Message } }
-        if ($added.Count -gt 0) { Show-Message ("Added to Article Editor: " + ($added -join ', ') + ".`r`nIt shows in your list in a few seconds.") }
+        if ($added.Count -gt 0) { Show-Message ("Added to Carry-on Editor: " + ($added -join ', ') + ".`r`nIt shows in your list in a few seconds.") }
     } else {
-        Show-Message 'Article Editor is already open. Look for it on the taskbar at the bottom of the screen.'
+        Show-Message 'Carry-on Editor is already open. Look for it on the taskbar at the bottom of the screen.'
     }
     exit 0
 }
@@ -206,8 +206,8 @@ $banner = New-Object System.Windows.Forms.Panel
 $banner.Dock = 'Top'
 $banner.Height = 104
 $banner.BackColor = $ColorForest
-$bannerTitle = 'Carry On Editor'
-if ($config.SenderName) { $bannerTitle = "$($config.SenderName)'s Carry On Editor" }
+$bannerTitle = 'Carry-on Editor'
+if ($config.SenderName) { $bannerTitle = "$($config.SenderName)'s Carry-on Editor" }
 $bannerFont = New-Object System.Drawing.Font('Georgia', 30, [System.Drawing.FontStyle]::Bold)
 $bannerSub = New-Object System.Drawing.Font('Segoe UI Semibold', 15)
 $banner.Add_Paint({ param($sender, $e)
@@ -567,7 +567,7 @@ $btnImport.Add_Click({ Invoke-Safe {
 $btnDelete.Add_Click({ Invoke-Safe {
     if (-not $script:current) { return }
     $a = Get-Article $script:current.Id
-    if (-not (Ask-YesNo "Delete `"$($a.Title)`"?`r`n`r`nIt goes to Documents > Article Editor > Deleted, in case you need it back." 'Delete' 'Keep it')) { return }
+    if (-not (Ask-YesNo "Delete `"$($a.Title)`"?`r`n`r`nIt goes to Documents > $(Split-Path -Leaf $DataDir) > Deleted, in case you need it back." 'Delete' 'Keep it')) { return }
     Remove-ArticleToBin $a.Id
     $script:current = $null
     Refresh-List $null | Out-Null

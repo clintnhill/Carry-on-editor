@@ -1,5 +1,5 @@
 <#
-  Background.ps1: the part of Article Editor that works with no window.
+  Background.ps1: the part of Carry-on Editor that works with no window.
   Windows Task Scheduler runs it at sign-in and every 15 minutes; the app also starts it
   right after the writer clicks "Send to editor".
 
@@ -75,7 +75,7 @@ function Invoke-QueuedEdits($Config) {
 #   2. it waits until the app is closed;
 #   3. the current files are copied to a backup folder, the new ones copied in, and checked again;
 #   4. on any problem the backup is put back.
-# Articles (Documents\Article Editor), config.json, voice.txt and the log are never touched:
+# Articles (Documents\Carry-on Editor), config.json, voice.txt and the log are never touched:
 # only plain file names from the list, of the kinds below, are ever written.
 
 $UpdatableExtensions = @('.ps1', '.txt', '.json', '.md')
@@ -86,7 +86,7 @@ function Get-RepoFile($Config, [string]$Path, [string]$OutFile) {
     $branch = 'main'
     if ($Config.UpdateBranch) { $branch = [string]$Config.UpdateBranch }
     $uri = "https://api.github.com/repos/$repo/contents/$([uri]::EscapeDataString($Path))?ref=$([uri]::EscapeDataString($branch))"
-    $headers = @{ 'User-Agent' = 'ArticleEditor-Updater'; 'Accept' = 'application/vnd.github.raw' }
+    $headers = @{ 'User-Agent' = 'CarryOnEditor-Updater'; 'Accept' = 'application/vnd.github.raw' }
     if ($Config.UpdateToken) { $headers['Authorization'] = 'Bearer ' + (Unprotect-Secret $Config.UpdateToken) }
     if ($OutFile) { Invoke-WebRequest -Uri $uri -Headers $headers -UseBasicParsing -TimeoutSec 120 -OutFile $OutFile | Out-Null; return }
     $r = Invoke-WebRequest -Uri $uri -Headers $headers -UseBasicParsing -TimeoutSec 60
