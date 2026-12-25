@@ -76,7 +76,7 @@ namespace CarryOnEditor
             mailMode.SelectedIndex = s.EmailMode == "outlook" ? 1 : s.EmailMode == "smtp" ? 2 : 0;
             page.Controls.Add(mailMode); y += 58;
 
-            smtpPanel = new Panel { Location = new Point(0, y), Size = new Size(1120, 470) };
+            smtpPanel = new Panel { Location = new Point(0, y), Size = new Size(1120, 530) };
             int sy = 0;
             smtpPanel.Controls.Add(new Label { Text = "  Fill in for", Location = new Point(24, 14), AutoSize = true });
             var gmailBtn = Look.MakeButton("Gmail", "", 140); gmailBtn.Height = 46; gmailBtn.Font = Look.Small; gmailBtn.Location = new Point(330, 6);
@@ -92,6 +92,9 @@ namespace CarryOnEditor
             bccMe = new CheckBox { Text = "Send me a copy", Location = new Point(330, sy), AutoSize = true, Checked = s.SmtpBccMe };
             reviewEmail = new CheckBox { Text = "Let me look the email over first", Location = new Point(560, sy), AutoSize = true, Checked = s.ReviewEmail };
             smtpPanel.Controls.Add(bccMe); smtpPanel.Controls.Add(reviewEmail);
+            var test = Look.MakeButton("Send me a test email", "", 260); test.Height = 46; test.Font = Look.Small; test.Location = new Point(330, sy + 44);
+            test.Click += (o, e) => TestEmail(test);
+            smtpPanel.Controls.Add(test);
             void Fill(string host)
             {
                 smtpHost.Text = host; smtpPort.Text = "587";
@@ -113,7 +116,7 @@ namespace CarryOnEditor
             page.Controls.Add(smtpPanel);
             mailMode.SelectedIndexChanged += (o, e) => smtpPanel.Visible = mailMode.SelectedIndex == 2;
             smtpPanel.Visible = mailMode.SelectedIndex == 2;
-            y += 480;
+            y += 540;
 
             folder = Field(page, "Save articles in", ref y, Store.DataDir, false, 520);
             var browse = Look.MakeButton("Change...", "", 140); browse.Height = 46; browse.Font = Look.Small; browse.Location = new Point(870, y - 56);
@@ -202,6 +205,24 @@ namespace CarryOnEditor
                 }
                 else Dialogs.Info(this, $"OK. It installs by itself the next time you close {App.Name}.");
             }
+            finally { b.Enabled = true; b.Text = old; }
+        }
+
+        async void TestEmail(Button b)
+        {
+            var t = new Settings
+            {
+                SmtpFrom = smtpFrom.Text.Trim(), SmtpHost = smtpHost.Text.Trim(), SmtpUser = smtpUser.Text.Trim(),
+                SmtpPassword = App.Protect(smtpPass.Text), SmtpPort = int.TryParse(smtpPort.Text.Trim(), out var p) ? p : 587, SenderName = name.Text.Trim(), SmtpBccMe = false
+            };
+            if (!t.SmtpFrom.Contains("@") || t.SmtpHost.Length == 0) { Dialogs.Info(this, "Fill in your email address and the mail server first."); return; }
+            b.Enabled = false; var old = b.Text; b.Text = "Sending...";
+            try
+            {
+                await System.Threading.Tasks.Task.Run(() => Mail.Send(t, t.SmtpFrom, App.Name + " test", "If you can read this, " + App.Name + " can send email from this laptop.", null));
+                Dialogs.Info(this, $"It worked. A test email went to {t.SmtpFrom}. Click Save to keep these settings.");
+            }
+            catch (Exception ex) { Dialogs.Info(this, "The test email didn't go through. " + ex.Message); }
             finally { b.Enabled = true; b.Text = old; }
         }
 

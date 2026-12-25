@@ -337,6 +337,60 @@ namespace CarryOnEditor
 
     // ------------------------------------------------------------------ publishing (email for now)
 
+    public static class Mail
+    {
+        // Sends one email from the writer's account (SMTP with STARTTLS). Throws with a plain reason.
+        // .NET's mail client only speaks STARTTLS, so port 465 is changed to 587.
+        public static void Send(Settings s, string to, string subject, string body, string file)
+        {
+            int port = s.SmtpPort == 465 || s.SmtpPort <= 0 ? 587 : s.SmtpPort;
+            var user = string.IsNullOrWhiteSpace(s.SmtpUser) ? s.SmtpFrom : s.SmtpUser;
+            try
+            {
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                using (var msg = new MailMessage())
+                using (var client = new SmtpClient(s.SmtpHost, port) { EnableSsl = true, Timeout = 60000, DeliveryMethod = SmtpDeliveryMethod.Network, UseDefaultCredentials = false })
+                {
+                    client.Credentials = new NetworkCredential(user, App.Unprotect(s.SmtpPassword).Replace(" ", ""));
+                    msg.From = new MailAddress(s.SmtpFrom, s.SenderName);
+                    msg.To.Add(to);
+                    if (s.SmtpBccMe && !string.Equals(to, s.SmtpFrom, StringComparison.OrdinalIgnoreCase)) msg.Bcc.Add(s.SmtpFrom);
+                    msg.Subject = subject; msg.Body = body;
+                    if (!string.IsNullOrEmpty(file)) msg.Attachments.Add(new Attachment(file));
+                    client.Send(msg);
+                    foreach (var at in msg.Attachments) at.Dispose();
+                }
+            }
+            catch (Exception ex)
+            {
+                var chain = new List<string>();
+                for (var e = ex; e != null; e = e.InnerException) chain.Add(e.GetType().Name + ": " + e.Message);
+                var all = string.Join(" | ", chain);
+                App.Log($"SMTP error on {s.SmtpHost}:{port} as {user}: {all}");
+                throw new InvalidOperationException(Explain(s, port, all) + "\r\n\r\nDetails: " + Short(chain[chain.Count - 1]));
+            }
+        }
+
+        static string Short(string t) => t.Length > 160 ? t.Substring(0, 160) + "..." : t;
+
+        static string Explain(Settings s, int port, string all)
+        {
+            bool gmail = (s.SmtpHost ?? "").IndexOf("gmail", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (all.Contains("5.7.8") || all.Contains("535") || all.IndexOf("Username and Password not accepted", StringComparison.OrdinalIgnoreCase) >= 0 || all.Contains("5.7.0") || all.Contains("5.7.9"))
+                return gmail ? "Gmail didn't accept the email address and password. Gmail needs a 16-letter app password (made at myaccount.google.com/apppasswords), not the regular password, and the address has to be a Gmail or Google Workspace account."
+                             : "The mail server didn't accept the email address and password.";
+            if (all.IndexOf("5.7.", StringComparison.Ordinal) >= 0 || all.IndexOf("auth", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "The mail server wouldn't let this account send. Check the email address and password in Settings.";
+            if (all.IndexOf("timed out", StringComparison.OrdinalIgnoreCase) >= 0 || all.Contains("SocketException"))
+                return $"I couldn't reach {s.SmtpHost} on port {port}. The internet may be down, or something on this laptop (antivirus or a firewall) is blocking email.";
+            if (all.IndexOf("connectionclosed", StringComparison.OrdinalIgnoreCase) >= 0 || all.IndexOf("closed", StringComparison.OrdinalIgnoreCase) >= 0 || all.IndexOf("forcibly", StringComparison.OrdinalIgnoreCase) >= 0 || all.IndexOf("authentication failed", StringComparison.OrdinalIgnoreCase) >= 0)
+                return $"The connection to {s.SmtpHost} was cut off before the email went. That's usually antivirus email scanning (McAfee does this) or a security setting on the network, not your password.";
+            if (all.IndexOf("remote name could not be resolved", StringComparison.OrdinalIgnoreCase) >= 0 || all.IndexOf("No such host", StringComparison.OrdinalIgnoreCase) >= 0)
+                return $"There's no mail server called {s.SmtpHost}. Check the server name in Settings.";
+            return "The email didn't go through.";
+        }
+    }
+
     public class PublishResult { public bool Done; public string Message = ""; public string File = ""; }
 
     public static class Publisher
@@ -382,37 +436,8 @@ namespace CarryOnEditor
                             if (!r.send) { try { File.Delete(file); } catch { } return new PublishResult { Done = false, Message = "The email was not sent." }; }
                             subject = r.subject; body = r.body;
                         }
-                        // .NET's mail client only speaks STARTTLS (port 587). Port 465 always fails, so use 587 there.
-                        var ports = s.SmtpPort == 465 ? new[] { 587 } : s.SmtpPort == 587 ? new[] { 587 } : new[] { s.SmtpPort, 587 };
-                        Exception last = null;
-                        foreach (var port in ports)
-                        {
-                            try
-                            {
-                                using (var msg = new MailMessage())
-                                using (var att = new Attachment(file))
-                                using (var client = new SmtpClient(s.SmtpHost, port) { EnableSsl = true, Timeout = 120000, Credentials = new NetworkCredential(s.SmtpUser, App.Unprotect(s.SmtpPassword)) })
-                                {
-                                    msg.From = new MailAddress(s.SmtpFrom, s.SenderName);
-                                    msg.To.Add(to);
-                                    if (s.SmtpBccMe) msg.Bcc.Add(s.SmtpFrom);
-                                    msg.Subject = subject; msg.Body = body;
-                                    msg.Attachments.Add(att);
-                                    client.Send(msg);
-                                }
-                                last = null;
-                                break;
-                            }
-                            catch (Exception ex) { last = ex; App.Log($"SMTP error on {s.SmtpHost}:{port}: " + ex.Message + " " + ex.InnerException?.Message); }
-                        }
-                        if (last != null)
-                        {
-                            var why = (last.InnerException?.Message ?? last.Message);
-                            var plain = why.IndexOf("5.7", StringComparison.Ordinal) >= 0 || why.IndexOf("auth", StringComparison.OrdinalIgnoreCase) >= 0
-                                ? "The mail server didn't accept the user name or password. Gmail and many others need an app password."
-                                : $"The mail server ({s.SmtpHost}) closed the connection. Check the server name in Settings and use port 587.";
-                            throw new InvalidOperationException("The email didn't go through. " + plain + " Your Word file is saved in Sent copies, so nothing is lost." + s.HelpLine);
-                        }
+                        try { Mail.Send(s, to, subject, body, file); }
+                        catch (InvalidOperationException ex) { throw new InvalidOperationException(ex.Message + "\r\n\r\nYour Word file is saved in Sent copies, so nothing is lost." + s.HelpLine); }
                         App.Log("Emailed " + a.Title + " to " + to);
                         return new PublishResult { Done = true, File = file, Message = "Sent to " + to + "." };
                     }
