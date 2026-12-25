@@ -120,7 +120,7 @@ namespace CarryOnEditor
             return Find(mine).Where(n => !Has(e, n)).OrderBy(n => n).ToList();
         }
 
-        // The name as whole words, so "Crow" isn't found inside "Crowe".
+        // The name as whole words, so "Ann" isn't found inside "Anne".
         static bool Has(string text, string name) =>
             Regex.IsMatch(text, @"(?<![A-Za-z])" + Regex.Escape(name) + @"(?![A-Za-z])");
 
