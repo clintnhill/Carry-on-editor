@@ -1,0 +1,21 @@
+{
+  "version": "2.0.0",
+  "files": [
+    {
+      "path": "Common.ps1",
+      "sha256": "9ef2e3123ca439baa949894af75bad8b14578215561cc53c9ce2ab80e695733d"
+    },
+    {
+      "path": "ChatGPTEditor.ps1",
+      "sha256": "c461b0ce35ef11d7f1650abcc782f28f05d99d867cd4dc823349c55de65bf9b8"
+    },
+    {
+      "path": "Background.ps1",
+      "sha256": "9e5182a6f7f5d1e46657b2a75579b8da1e7bc21980398d51018ac32b221e6932"
+    },
+    {
+      "path": "instructions.txt",
+      "sha256": "135aaffe4fbf0074c03f4bc70a06336d4f64924baedaa3f13f083eed586f4ca8"
+    }
+  ]
+}

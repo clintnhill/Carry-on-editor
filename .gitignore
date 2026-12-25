@@ -3,3 +3,4 @@ dist/
 *.exe
 config.json
 log.txt
+voice.txt

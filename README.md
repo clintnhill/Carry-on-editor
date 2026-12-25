@@ -1,8 +1,13 @@
-# Article Editor
+# Article Editor (Carry On Editor)
 
-A simple Windows writing app. The writer writes each article in it, with or without the internet. When they're ready, they hand it to Google's Gemini, which acts as their editor: it returns a clean version edited for a small town Southern newspaper, in their own voice, plus a short note on what it changed. They checks the edit side by side with their own and approves it (or approves their own version as is). The article then goes to their publisher as a Word attachment, either right away or at a day and time they pick.
+A simple Windows writing app for a newspaper columnist, in extra large type. Write each article with or without the internet. Two buttons do the rest:
 
-Editing uses the **free tier of Google's Gemini API**. No card or billing. On the free tier, Google may use what is sent (their articles) to improve its products.
+- **Send to editor:** the article goes to Google's Gemini (free tier) as soon as the laptop is online, with no other steps. When it comes back, the article gets a green check in the list, the edited version shows in the writing box, and a note at the top says what the editor changed. The writer's own version is always kept: **See my original**.
+- **Publish:** emails the article to the publisher as a Word file. A fuller publishing process can replace this later (`Publish-Article` in `Common.ps1`).
+
+It checks this repository for updates every few hours and updates itself safely.
+
+Editing uses the **free tier of Google's Gemini API**. No card or billing. On the free tier, Google may use what is sent to improve its products.
 
 Runs on Windows PowerShell 5.1, which ships with Windows 10 and 11. Nothing else to install.
 
@@ -10,92 +15,53 @@ Runs on Windows PowerShell 5.1, which ships with Windows 10 and 11. Nothing else
 
 | File | What it is |
 | --- | --- |
-| `Install Article Editor.cmd` | Double-click to install, update or change settings |
-| `Install-ArticleEditor.ps1` | The installer the .cmd runs |
 | `ChatGPTEditor.ps1` | The writing app |
-| `Send-Scheduled.ps1` | Sends scheduled articles in the background |
-| `Common.ps1` | Shared code used by both |
-| `installer/ArticleEditorSetup.nsi` | The NSIS script that builds the Windows setup program |
-| `instructions.txt` | The editing request sent to Gemini with each article (editor for a small town Southern paper, keep their voice, add a note on changes). Plain text, safe to tweak. `{Title}` is filled in. Keep the `===== NOTES FOR JEFF =====` line, which is how the app separates the note from the article |
+| `Background.ps1` | Runs with no window: sends waiting articles to the editor and installs updates |
+| `Common.ps1` | Shared code (articles, Word files, Gemini, email, publishing) |
+| `instructions.txt` | The editing request sent to Gemini. `{Title}`, `{Writer}` and `{VoiceGuide}` are filled in. Keep the `===== NOTES FOR THE WRITER =====` line, which is how the app separates the note from the article |
+| `version.json` | The version and file list the updater reads (made by `tools/make-version.py`) |
+| `Install-ArticleEditor.ps1`, `Install Article Editor.cmd` | Setup from a folder |
+| `installer/` | NSIS script and camo pictures for the Windows setup program |
+| `tools/` | `make-version.py` (for updates) and `make-installer-art.py` |
 
-## Before you install
-
-1. **A free Gemini API key.** Go to https://aistudio.google.com/apikey, sign in with a Google account (the writer's or yours), click **Create API key**, accept the terms if asked, and copy the key. No billing is needed for the free tier.
-2. **Publisher's email address** and the contact's first name.
-3. **How the writer sends email.** The installer offers three ways:
-   - **Outlook (classic):** "Send now" opens a ready email in Outlook for them to press Send. Scheduled articles go through Outlook by themselves. Only works with classic Outlook, not the new Outlook app.
-   - **Straight from their account (SMTP):** best for scheduling. Needs their outgoing server settings. Gmail and Google Workspace need an app password (Google Account > Security > App passwords, which requires 2-Step Verification).
-   - **Any mail program:** opens a new email with To and Subject filled in and highlights the file so they drag it in. With this one, a scheduled article pops up at its time and the writer presses Send themselves.
+**voice.txt** (not in this repository): an optional voice and style guide for the writer, put next to the program by the setup program. It's filled into `{VoiceGuide}` and is never touched by updates.
 
 ## Install
 
-**Easiest: the setup program.** Copy `ArticleEditorSetup.exe` to the writer's laptop, sign in to Windows as them, and double-click it. No admin rights needed; it installs for that Windows user only.
+**Setup program:** build it with `makensis -DVOICE=/path/to/voice.txt installer/ArticleEditorSetup.nsi` (NSIS 3; leave out `-DVOICE=...` to build without a voice guide). It writes `dist/ArticleEditorSetup.exe`. Copy that to the laptop, sign in to Windows as the writer and double-click it. No admin rights needed.
 
-1. The first page explains what it does. The second page has a link that opens Google AI Studio to get the free Gemini key.
-2. Click **Install**. A blue setup window opens and asks for the key, the writer's name, the publisher's email and how email is sent. When it says "All set", press Enter.
-3. **Article Editor** appears on the desktop, in the Start menu and under right-click > Send to. To pin it: open Start, right-click Article Editor, choose Pin to taskbar.
+1. The first page explains what it does. The second has a link to Google AI Studio to get the free Gemini key.
+2. Click **Install**. A setup window asks for the key, the writer's name, the publisher's email, how email is sent and the update settings. When it says "All set", press Enter.
+3. **Article Editor** appears on the desktop, in the Start menu and under right-click > Send to.
 4. To remove it: Settings > Apps > Installed apps > Article Editor > Uninstall. Articles stay in Documents.
 
-The setup program isn't code-signed, so Windows may warn about it:
+The setup program isn't code-signed. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**. If Smart App Control blocks it, there's no way past that: use the folder install instead (`Install Article Editor.cmd`).
 
-- **"Windows protected your PC" (SmartScreen):** click **More info**, then **Run anyway**. This shows when the file was downloaded from the internet.
-- **"Smart App Control blocked an app":** there is no Run anyway button. Use the folder install below instead.
-- Some antivirus programs flag unsigned setup programs. If that happens, use the folder install below.
+**Email:** Outlook (classic) opens a ready email for the writer to send. Sending straight from their account (SMTP) sends in one click; Gmail and Google Workspace need an app password. Or any mail program: the email opens and they drag the file in.
 
-**Or from the folder.** Copy this folder to the writer's laptop, double-click `Install Article Editor.cmd` and answer the same questions. Remove it with `"Install Article Editor.cmd" -Uninstall` from a Command Prompt in this folder.
+## Updates
 
-Run setup again any time to change settings or the key. Press Enter to keep a value. Close the app first.
+The background task (at sign-in and every 15 minutes) checks `version.json` in this repository every 6 hours (`UpdateEveryHours` in config.json).
 
-To rebuild the setup program (on Linux or Windows with NSIS 3 installed): `makensis installer/ArticleEditorSetup.nsi`. It writes `dist/ArticleEditorSetup.exe`.
+- **Public repository:** nothing else needed. Nothing personal is in it.
+- **Private repository:** setup asks for a GitHub token. Use a fine-grained token with **Contents: Read-only** on this one repository only. It's stored encrypted for the writer's Windows account.
 
-## How the writer uses it
+To ship an update: change the files, run `python3 tools/make-version.py 2.0.1` (a higher number), commit and push. Laptops update within a few hours, when the app is closed.
 
-1. Open **Article Editor**. Their articles are listed on the left. Click **New article**, type a title and write. It saves by itself and checks spelling as they types, even offline.
-2. When it's ready, click **Edit with Gemini**. Gemini edits that one article; it usually takes under a minute.
-   - Offline: the article is marked "Waiting for internet". When the laptop is back online the app asks before anything goes to Gemini. With one article waiting it asks about that one. With several it offers **Edit all**, **Just one for now** or **Not now**. The **Edit all waiting** button on the left does the same any time.
-   - Edit all sends the waiting articles one after another, a few seconds apart so Google's free limits aren't hit. If Google asks it to slow down it waits a minute and tries once more; if a limit still stops it, the rest simply stay waiting. Nothing is lost. Then it offers to show each edit, with its note, so they approve them one by one.
-   - Or click **Approve as is** to skip editing.
-3. A window shows **What Gemini changed** (Gemini's note to them) at the top, **What you wrote** on the left and **Gemini's edit** on the right. The note is never part of the article. They can fix anything on the right, then click **Approve this edit**. If the edit is much shorter than their version, the app warns that part may be missing. **Decide later** keeps the edit for **Check the edited version**.
-4. Pick **Publish now** or **Schedule for later**. Each approved article has its own **Publish now (send to publisher)** and **Schedule to publish later** buttons, so articles go one by one, when they choose. The status on the left shows when each will go, and later when it went.
-
-They can also drag a Word file onto the desktop icon (or **Add a Word file**) to bring it in as a new article. Approved articles are locked; **Make changes** reopens one.
+How it stays safe: it only updates the files listed in `version.json` (program files and `instructions.txt`, never articles, `config.json` or `voice.txt`); every download must match its SHA-256 in the list and every script must parse; the old files are backed up and put back if anything fails. The checksums catch damaged or cut-off downloads. They don't prove who wrote the update, so protect who can push to this repository.
 
 ## Free tier limits
 
-Google limits how many requests a free key can make per minute and per day. The exact numbers are shown in AI Studio (https://aistudio.google.com/rate-limit). When a limit is hit, nothing is lost and the app says so in plain words:
-
-- **Per minute:** "wait a minute or two, then try again."
-- **Per day:** "try again tomorrow, or approve it as you wrote it." Daily limits reset at midnight Pacific time.
-
-For one person editing a few articles a day this shouldn't come up. **Edit all waiting** spaces its requests 8 seconds apart (`$BulkGapSeconds` in ChatGPTEditor.ps1).
-
-## Scheduled sending and missed times
-
-- A Windows scheduled task checks when the writer signs in and every 15 minutes while the laptop is on. The app also checks every minute while it's open.
-- The laptop must be on and online at the set time. If it's asleep, off or offline, the article goes at the next check after it's back, up to 24 hours late.
-- More than 24 hours late, it is not sent. It's marked "Missed its time", and the app opens and asks: **Publish now**, **Schedule a new time** or **Decide later**. Change the 24 with `LateLimitHours` in config.json.
-- If sending fails (for example a mail server error), it retries at each check. After 5 failures it's marked "Didn't send" and the app tells them why.
-- If the laptop shuts down in the middle of a send, the app doesn't resend on its own (it might have gone). It asks the writer to check their sent mail first.
-- Every sent article is also saved as a Word file in Documents > Article Editor > Sent copies.
+Google limits free keys per minute and per day (see https://aistudio.google.com/rate-limit). The background editor sends articles 8 seconds apart. If Google says slow down it waits a few minutes; if the daily allowance is used up it waits until it resets (midnight Pacific). Articles just stay "With the editor" meanwhile. Nothing is lost.
 
 ## Where things are
 
-- Articles: `Documents\Article Editor\Articles` (one file each; backed up if OneDrive covers Documents). Deleted ones go to `Documents\Article Editor\Deleted`.
-- Program and settings: `%LOCALAPPDATA%\ChatGPTEditor\config.json`
-  - `Model`: defaults to `gemini-3.5-flash-lite`, a free-tier model. Change it here or with `-Model` on the installer.
-  - `LateLimitHours`: how late a scheduled article can go before the app asks first (default 24).
-  - `EmailSubject`, `EmailBody`: templates. `{Title}`, `{PublisherName}` and `{SenderName}` are filled in.
-  - The Gemini key and any email password are encrypted with Windows DPAPI, so they only work for the writer's Windows account on that laptop.
-- Errors are logged to `%LOCALAPPDATA%\ChatGPTEditor\log.txt`.
+- Articles: `Documents\Article Editor\Articles`. Deleted ones: `Documents\Article Editor\Deleted`. Published Word files: `Documents\Article Editor\Sent copies`.
+- Program, settings and log: `%LOCALAPPDATA%\ChatGPTEditor` (`config.json`, `log.txt`). The Gemini key, email password and GitHub token are encrypted with Windows DPAPI.
+- `Model` in config.json: `gemini-3.5-flash-lite` by default. Google retires models over time; if editing says the model isn't available, set a newer free model from https://ai.google.dev/gemini-api/docs/models.
 
 ## Limits
 
-- The Word file sent is plain text in a clean layout (Times New Roman 12, 1.5 line spacing). Bold, italics, footnotes and pictures from an imported Word file are not kept.
-- Imports `.docx` and `.txt`. Old `.doc` files need Save As `.docx` first.
-- Very long articles can be cut off. Splitting in two is safest.
-- If the laptop's clock or time zone is wrong, scheduled times will be too.
-- Google retires models over time. If editing says the model isn't available, run the installer with a newer free model id from https://ai.google.dev/gemini-api/docs/models.
-
-## Remove
-
-If it was installed with the setup program: Settings > Apps > Installed apps > Article Editor > Uninstall. If it was installed from the folder: `"Install Article Editor.cmd" -Uninstall` from a Command Prompt in this folder. Either way this removes the program, shortcuts and scheduled task. Articles stay in Documents.
+- The Word file sent is plain text in a clean layout. Bold, italics and pictures from an imported Word file are not kept.
+- Imports `.docx` and `.txt`.
+- Very long articles can be cut off by the editor. Splitting in two is safest.

@@ -9,7 +9,8 @@
       email should be sent
     - Stores the key (and any email password) encrypted for this Windows user only
     - Builds a small ChatGPTEditor.exe starter so no black PowerShell windows flash up
-    - Adds a scheduled task that sends scheduled articles (at sign-in and every 15 minutes)
+    - Adds a background task (at sign-in and every 15 minutes) that sends waiting articles to
+      the editor and checks GitHub for updates
     - Puts "Article Editor" on the desktop, in the Start menu and in the right-click "Send to" menu
   the writer's articles are kept in Documents\Article Editor. Removing the program leaves them there.
 
@@ -19,6 +20,7 @@ param(
     [switch]$Uninstall,
     [switch]$PauseAtEnd,
     [string]$Model = 'gemini-3.5-flash-lite',
+    [string]$DefaultUpdateRepo = 'clintnhill/Carry-on-editor',
     [switch]$ResetInstructions
 )
 
@@ -42,10 +44,11 @@ $DesktopLink  = Join-Path ([Environment]::GetFolderPath('Desktop')) $ShortcutNam
 $SendToLink   = Join-Path ([Environment]::GetFolderPath('SendTo')) $ShortcutName
 $StartLink    = Join-Path ([Environment]::GetFolderPath('Programs')) $ShortcutName
 $LauncherPath = Join-Path $AppDir 'ChatGPTEditor.exe'
-$TaskName     = 'Article Editor - send scheduled articles'
+$TaskName     = 'Article Editor - background'
+$OldTaskNames = @('Article Editor - send scheduled articles', 'ChatGPT Editor - send scheduled articles')
 $AppUserModelId = 'ChatGPTEditor.Writer'
 $DataDir      = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Article Editor'
-$ProgramFiles = @('Common.ps1', 'ChatGPTEditor.ps1', 'Send-Scheduled.ps1')
+$ProgramFiles = @('Common.ps1', 'ChatGPTEditor.ps1', 'Background.ps1')
 
 function Write-Step([string]$Text) { Write-Host ''; Write-Host "== $Text" -ForegroundColor Cyan }
 
@@ -82,12 +85,11 @@ function Test-ClassicOutlook {
 # ------------------------------------------------------------ uninstall
 
 if ($Uninstall) {
-    try { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction Stop; Write-Host 'Removed the scheduled sending task.' } catch { }
+    foreach ($t in @($TaskName) + $OldTaskNames) { try { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction Stop; Write-Host 'Removed the background task.' } catch { } }
     foreach ($p in @($DesktopLink, $SendToLink, $StartLink) + $OldShortcuts) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force } }
     if (Test-Path -LiteralPath $AppDir) { Remove-Item -LiteralPath $AppDir -Recurse -Force }
     Write-Host 'Article Editor has been removed.' -ForegroundColor Green
     Write-Host "the writer's articles are still in $DataDir. Delete that folder yourself only if they don't need them." -ForegroundColor Green
-    Write-Host 'Any scheduled articles will no longer be sent.' -ForegroundColor Yellow
     if ($PauseAtEnd) { [void](Read-Host 'Press Enter to close this window') }
     return
 }
@@ -105,6 +107,14 @@ if (Get-Process -Name 'powershell' -ErrorAction SilentlyContinue | Where-Object 
     exit 2
 }
 foreach ($f in $ProgramFiles) { Copy-Item -LiteralPath (Join-Path $SourceDir $f) -Destination $AppDir -Force }
+Remove-Item -LiteralPath (Join-Path $AppDir 'Send-Scheduled.ps1') -Force -ErrorAction SilentlyContinue
+foreach ($t in $OldTaskNames) { try { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction Stop } catch { } }
+if (Test-Path -LiteralPath (Join-Path $SourceDir 'version.json')) { Copy-Item -LiteralPath (Join-Path $SourceDir 'version.json') -Destination $AppDir -Force }
+# The writer's voice and style guide, if one came with this copy. It is never in the public code.
+if (Test-Path -LiteralPath (Join-Path $SourceDir 'voice.txt')) {
+    Copy-Item -LiteralPath (Join-Path $SourceDir 'voice.txt') -Destination $AppDir -Force
+    Write-Host 'Added the writer''s voice and style guide.'
+}
 # Earlier test versions kept articles under the old name. Move them over.
 if ((Test-Path -LiteralPath $OldDataDir) -and -not (Test-Path -LiteralPath $DataDir)) {
     Move-Item -LiteralPath $OldDataDir -Destination $DataDir
@@ -193,10 +203,10 @@ $helpContact    = Ask 'Who the writer should call if something goes wrong (a nam
 
 Write-Step 'How the email gets sent'
 $hasOutlook = Test-ClassicOutlook
-Write-Host 'Scheduled sending works on its own with 1 or 2. With 3, the app opens the email at the set time and the writer presses Send.'
-Write-Host '  1) Outlook (classic). "Send now" opens a ready email in Outlook; scheduled ones go through Outlook by themselves.'
+Write-Host 'Publish sends the article right away with 1 or 2. With 3, the email opens and the writer presses Send.'
+Write-Host '  1) Outlook (classic). Publish opens a ready email in Outlook; the writer presses Send.'
 if (-not $hasOutlook) { Write-Host '     (Classic Outlook was not found on this laptop.)' -ForegroundColor DarkGray }
-Write-Host '  2) Send straight from their email account (best for scheduling). They can check the email before "Send now".'
+Write-Host '  2) Send straight from their email account (simplest: Publish sends it in one click).'
 Write-Host '     Needs their outgoing mail (SMTP) settings. Gmail and Google Workspace need an app password.'
 Write-Host '  3) Open their usual email program with the To and Subject filled in. They drags the file in and presses Send.'
 $defaultMode = '3'
@@ -237,6 +247,27 @@ if ($emailMode -eq 'smtp') {
     }
 }
 
+# ------------------------------------------------------------ updates
+
+Write-Step 'Automatic updates'
+Write-Host 'Article Editor checks its GitHub repository every few hours and updates itself when there is a new version.'
+Write-Host 'If the repository is private, it needs a read-only GitHub token (a fine-grained token with Contents: Read-only on that one repository).'
+$updateRepo = Ask 'GitHub repository to update from (owner/name, or "none" to turn updates off)' $(if ($old -and $old.UpdateRepo) { $old.UpdateRepo } else { $DefaultUpdateRepo })
+if ($updateRepo -eq 'none') { $updateRepo = '' }
+$updateTokenCipher = $(if ($old -and $old.UpdateToken) { $old.UpdateToken } else { '' })
+if ($updateRepo) {
+    $tok = Ask-Secret 'GitHub token for a private repository (press Enter to skip if the repository is public)' ([bool]$updateTokenCipher)
+    if ($tok) { $updateTokenCipher = ConvertFrom-SecureString $tok }
+    try {
+        $h = @{ 'User-Agent' = 'ArticleEditor-Setup'; 'Accept' = 'application/vnd.github.raw' }
+        if ($updateTokenCipher) { $h['Authorization'] = 'Bearer ' + (Unprotect-Secret $updateTokenCipher) }
+        Invoke-WebRequest -Uri "https://api.github.com/repos/$updateRepo/contents/version.json?ref=main" -Headers $h -UseBasicParsing -TimeoutSec 30 | Out-Null
+        Write-Host 'OK: updates can be read from that repository.' -ForegroundColor Green
+    } catch {
+        Write-Host "Couldn't read updates from $updateRepo right now ($($_.Exception.Message)). If it's private, check the token. Setup will finish anyway." -ForegroundColor Yellow
+    }
+}
+
 # ------------------------------------------------------------ save settings
 
 $config = [ordered]@{
@@ -246,7 +277,12 @@ $config = [ordered]@{
     PublisherEmail  = $publisherEmail
     PublisherName   = $publisherName
     HelpContact     = $helpContact
-    LateLimitHours  = $(if ($old -and $old.LateLimitHours) { $old.LateLimitHours } else { 24 })
+    PublishMethod   = 'email'
+    ReviewEmail     = $(if ($old -and $old.ReviewEmail) { $true } else { $false })
+    UpdateRepo      = $updateRepo
+    UpdateBranch    = 'main'
+    UpdateToken     = $updateTokenCipher
+    UpdateEveryHours = $(if ($old -and $old.UpdateEveryHours) { $old.UpdateEveryHours } else { 6 })
     EmailMode       = $emailMode
     EmailSubject    = $(if ($old -and $old.EmailSubject) { $old.EmailSubject } else { 'New article: {Title}' })
     EmailBody       = $(if ($old -and $old.EmailBody) { $old.EmailBody } else { "Hi {PublisherName},`n`nAttached is my new article, `"{Title}`".`n`nThanks,`n{SenderName}" })
@@ -270,7 +306,7 @@ public static class ChatGPTEditorLauncher {
         string dir = AppDomain.CurrentDomain.BaseDirectory;
         string script = "ChatGPTEditor.ps1";
         int first = 0;
-        if (args.Length > 0 && args[0] == "--send") { script = "Send-Scheduled.ps1"; first = 1; }
+        if (args.Length > 0 && args[0] == "--background") { script = "Background.ps1"; first = 1; }
         string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
         StringBuilder sb = new StringBuilder();
         sb.Append("-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File \"").Append(Path.Combine(dir, script)).Append("\"");
@@ -303,10 +339,10 @@ try {
 $psExe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 if ($haveLauncher) {
     $appTarget = $LauncherPath; $appArgs = ''
-    $sendTarget = $LauncherPath; $sendArgs = '--send'
+    $sendTarget = $LauncherPath; $sendArgs = '--background'
 } else {
     $appTarget = $psExe; $appArgs = "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$(Join-Path $AppDir 'ChatGPTEditor.ps1')`""
-    $sendTarget = $psExe; $sendArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $AppDir 'Send-Scheduled.ps1')`""
+    $sendTarget = $psExe; $sendArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $AppDir 'Background.ps1')`""
 }
 
 # ------------------------------------------------------------ shortcuts
@@ -377,14 +413,14 @@ foreach ($path in @($DesktopLink, $StartLink, $SendToLink)) {
     $lnk.Arguments = $appArgs
     $lnk.WorkingDirectory = $AppDir
     $lnk.IconLocation = (Join-Path $env:WINDIR 'System32\shell32.dll') + ',1'
-    $lnk.Description = 'Write articles, edit them with Gemini and send them to the publisher'
+    $lnk.Description = 'Write articles, send them to the editor and publish them'
     $lnk.Save()
     if ($canTag) { try { [CgeShortcutAppId]::Set($path, $AppUserModelId) } catch { } }
 }
 
-# ------------------------------------------------------------ scheduled sending
+# ------------------------------------------------------------ background task
 
-Write-Step 'Setting up scheduled sending'
+Write-Step 'Setting up the background editor and updates'
 try {
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $action = New-ScheduledTaskAction -Execute $sendTarget -Argument $sendArgs -WorkingDirectory $AppDir
@@ -392,11 +428,11 @@ try {
     $every15 = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Days 3650)
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
     $principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
-    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($atLogon, $every15) -Settings $settings -Principal $principal -Description 'Emails articles the writer scheduled in Article Editor to their publisher.' -Force | Out-Null
-    Write-Host 'OK: checks for articles to send when the writer signs in and every 15 minutes while the laptop is on.' -ForegroundColor Green
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($atLogon, $every15) -Settings $settings -Principal $principal -Description 'Article Editor: sends waiting articles to the editor and checks for updates.' -Force | Out-Null
+    Write-Host 'OK: runs when the writer signs in and every 15 minutes while the laptop is on.' -ForegroundColor Green
 } catch {
-    Write-Host "Couldn't set up scheduled sending ($($_.Exception.Message))." -ForegroundColor Yellow
-    Write-Host 'Articles will still send on time while the Article Editor window is open.' -ForegroundColor Yellow
+    Write-Host "Couldn't set up the background task ($($_.Exception.Message))." -ForegroundColor Yellow
+    Write-Host 'Edits still happen while the Article Editor window is open. Updates need the task.' -ForegroundColor Yellow
 }
 
 Write-Host ''

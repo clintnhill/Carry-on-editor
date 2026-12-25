@@ -10,13 +10,15 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APPNAME "Article Editor"
-!define APPVER "1.0.0"
+!define APPVER "2.0.0"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ArticleEditor"
 
 Name "${APPNAME}"
 OutFile "..\dist\ArticleEditorSetup.exe"
 InstallDir "$LOCALAPPDATA\ChatGPTEditor"
 RequestExecutionLevel user
+; Extra large type on every page.
+SetFont "Segoe UI" 14
 ShowInstDetails show
 BrandingText "${APPNAME} ${APPVER}"
 VIProductVersion "${APPVER}.0"
@@ -27,8 +29,13 @@ VIAddVersionKey "ProductVersion" "${APPVER}"
 VIAddVersionKey "LegalCopyright" "Personal use"
 
 !define MUI_ABORTWARNING
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP "header.bmp"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "welcome.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "welcome.bmp"
 !define MUI_WELCOMEPAGE_TITLE "Set up ${APPNAME}"
-!define MUI_WELCOMEPAGE_TEXT "Article Editor is a simple writing app. Write articles with or without the internet, have Google's free Gemini edit them for a small town paper in your own voice, approve each edit, and publish to your publisher now or at a time you pick.$\r$\n$\r$\nYou'll need:$\r$\n  - a free Gemini key (the next page shows how to get one)$\r$\n  - your publisher's email address$\r$\n  - your email settings, if the app should send by itself$\r$\n$\r$\nClick Next to begin."
+!define MUI_WELCOMEPAGE_TEXT "Article Editor is a simple writing app. Write articles with or without the internet. Click Send to editor and Google's free Gemini edits each one for the paper in your own voice. Click Publish to email it to your publisher.$\r$\n$\r$\nYou'll need:$\r$\n  - a free Gemini key (the next page shows how to get one)$\r$\n  - your publisher's email address$\r$\n  - your email settings, if the app should send by itself$\r$\n$\r$\nClick Next to begin."
 !insertmacro MUI_PAGE_WELCOME
 Page custom GeminiKeyPage
 !insertmacro MUI_PAGE_INSTFILES
@@ -68,10 +75,17 @@ Section "Install"
     SetOutPath "$INSTDIR\setup"
     File "..\Common.ps1"
     File "..\ChatGPTEditor.ps1"
-    File "..\Send-Scheduled.ps1"
     File "..\Install-ArticleEditor.ps1"
     File "..\instructions.txt"
     File "..\README.md"
+    File "..\Background.ps1"
+    File "..\version.json"
+    ; The writer's voice and style guide is kept out of the public code. Build with
+    ;   makensis -DVOICE=/path/to/voice.txt installer/ArticleEditorSetup.nsi
+    ; to include it.
+!ifdef VOICE
+    File "/oname=voice.txt" "${VOICE}"
+!endif
 
     DetailPrint "Opening the setup window. Answer its questions, then press Enter to close it."
     ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\setup\Install-ArticleEditor.ps1" -PauseAtEnd' $0

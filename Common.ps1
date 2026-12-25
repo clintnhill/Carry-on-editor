@@ -1,10 +1,12 @@
 <#
   Common.ps1: shared pieces for Article Editor (edits with Google's free Gemini tier).
-  Dot-sourced by ChatGPTEditor.ps1 (the writing app) and Send-Scheduled.ps1 (the background sender).
+  Dot-sourced by ChatGPTEditor.ps1 (the writing app) and Background.ps1 (edits waiting
+  articles and checks for updates, with no window).
   Runs on Windows PowerShell 5.1, which ships with Windows 10 and 11.
 #>
 
 $ErrorActionPreference = 'Stop'
+$ProgramVersion = '2.0.0'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.IO.Compression
@@ -18,6 +20,9 @@ $InstructionsPath = Join-Path $AppDir 'instructions.txt'
 $LogPath          = Join-Path $AppDir 'log.txt'
 $LauncherPath     = Join-Path $AppDir 'ChatGPTEditor.exe'
 $AppUserModelId   = 'ChatGPTEditor.Writer'
+$StatePath        = Join-Path $AppDir 'state.json'
+$VersionPath      = Join-Path $AppDir 'version.json'
+$UpdateFlagPath   = Join-Path $AppDir 'updating.flag'
 
 # The writer's articles live in Documents so they can find them (and so OneDrive backs them up if it's on).
 $DataDir     = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Article Editor'
@@ -25,8 +30,20 @@ $ArticlesDir = Join-Path $DataDir 'Articles'
 $SentDir     = Join-Path $DataDir 'Sent copies'
 $DeletedDir  = Join-Path $DataDir 'Deleted'
 
-$BigFont  = New-Object System.Drawing.Font('Segoe UI', 12)
-$TextFont = New-Object System.Drawing.Font('Segoe UI', 13)
+# Extra large type everywhere, for easy reading.
+$BigFont    = New-Object System.Drawing.Font('Segoe UI', 16)
+$TextFont   = New-Object System.Drawing.Font('Segoe UI', 18)
+$HeadFont   = New-Object System.Drawing.Font('Segoe UI Semibold', 20)
+$ButtonFont = New-Object System.Drawing.Font('Segoe UI Semibold', 16)
+
+# Colors
+$ColorAccent  = [System.Drawing.Color]::FromArgb(37, 99, 235)    # blue: Send to editor
+$ColorPublish = [System.Drawing.Color]::FromArgb(22, 128, 61)    # green: Publish
+$ColorSide    = [System.Drawing.Color]::FromArgb(243, 244, 246)  # sidebar
+$ColorNote    = [System.Drawing.Color]::FromArgb(254, 249, 231)  # editor's note
+$ColorText    = [System.Drawing.Color]::FromArgb(31, 41, 55)
+$ColorMuted   = [System.Drawing.Color]::FromArgb(107, 114, 128)
+$ColorLine    = [System.Drawing.Color]::FromArgb(209, 213, 219)
 
 # ---------------------------------------------------------------- small helpers
 
@@ -34,13 +51,64 @@ function Write-Log([string]$Message) {
     try { Add-Content -LiteralPath $LogPath -Value ('{0}  {1}' -f (Get-Date -Format s), $Message) -Encoding UTF8 } catch { }
 }
 
-function Show-Message([string]$Text, [string]$Icon = 'Information') {
-    [void][System.Windows.Forms.MessageBox]::Show($Text, $AppName, 'OK', $Icon)
+# Message boxes in extra large type (Windows' own message box can't be made bigger).
+# Returns the index of the button clicked (0 = first), or -1 if the window was closed.
+function Show-BigDialog([string]$Text, [string[]]$Buttons, [int]$Default = 0) {
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = $AppName
+    $dlg.Font = $BigFont
+    $dlg.BackColor = [System.Drawing.Color]::White
+    $dlg.StartPosition = 'CenterScreen'
+    $dlg.FormBorderStyle = 'FixedDialog'
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.TopMost = $true
+    $dlg.ClientSize = New-Object System.Drawing.Size(760, 320)
+
+    $label = New-Object System.Windows.Forms.Label
+    $label.Text = $Text
+    $label.Font = $TextFont
+    $label.ForeColor = $ColorText
+    $label.Location = New-Object System.Drawing.Point(32, 28)
+    $label.MaximumSize = New-Object System.Drawing.Size(696, 0)
+    $label.AutoSize = $true
+    $dlg.Controls.Add($label)
+    $needed = $label.GetPreferredSize((New-Object System.Drawing.Size(696, 0))).Height + 150
+    if ($needed -gt 320) { $dlg.ClientSize = New-Object System.Drawing.Size(760, [Math]::Min($needed, 760)) }
+
+    $row = New-Object System.Windows.Forms.FlowLayoutPanel
+    $row.FlowDirection = 'RightToLeft'
+    $row.Dock = 'Bottom'
+    $row.Height = 88
+    $row.Padding = New-Object System.Windows.Forms.Padding(24, 16, 24, 16)
+    $row.BackColor = [System.Drawing.Color]::FromArgb(249, 250, 251)
+    $script:bigDialogResult = -1
+    for ($i = $Buttons.Count - 1; $i -ge 0; $i--) {
+        $b = New-Object System.Windows.Forms.Button
+        $b.Text = $Buttons[$i]
+        $b.Font = $ButtonFont
+        $b.AutoSize = $true
+        $b.MinimumSize = New-Object System.Drawing.Size(150, 54)
+        $b.Padding = New-Object System.Windows.Forms.Padding(14, 0, 14, 0)
+        $b.Margin = New-Object System.Windows.Forms.Padding(12, 0, 0, 0)
+        $b.FlatStyle = 'Flat'
+        $b.FlatAppearance.BorderColor = $ColorLine
+        if ($i -eq $Default) { $b.BackColor = $ColorAccent; $b.ForeColor = [System.Drawing.Color]::White; $b.FlatAppearance.BorderSize = 0; $dlg.AcceptButton = $b }
+        else { $b.BackColor = [System.Drawing.Color]::White; $b.ForeColor = $ColorText }
+        $b.Tag = $i
+        $b.Add_Click({ param($s, $e) $script:bigDialogResult = [int]$s.Tag; $s.FindForm().Close() })
+        $row.Controls.Add($b)
+    }
+    $dlg.Controls.Add($row)
+    [void]$dlg.ShowDialog()
+    $dlg.Dispose()
+    return $script:bigDialogResult
 }
 
-function Ask-YesNo([string]$Text) {
-    $r = [System.Windows.Forms.MessageBox]::Show($Text, $AppName, 'YesNo', 'Question')
-    return ($r -eq [System.Windows.Forms.DialogResult]::Yes)
+function Show-Message([string]$Text, [string]$Icon = 'Information') { [void](Show-BigDialog $Text @('OK')) }
+
+function Ask-YesNo([string]$Text, [string]$Yes = 'Yes', [string]$No = 'No') {
+    return ((Show-BigDialog $Text @($Yes, $No)) -eq 0)
 }
 
 function Unprotect-Secret([string]$Cipher) {
@@ -71,7 +139,12 @@ function Get-Config {
     $defaults = [ordered]@{
         Model           = 'gemini-3.5-flash-lite'
         GeminiKey       = ''
-        LateLimitHours  = 24
+        PublishMethod   = 'email'
+        ReviewEmail     = $false
+        UpdateRepo      = ''
+        UpdateBranch    = 'main'
+        UpdateToken     = ''
+        UpdateEveryHours = 6
         EmailMode       = 'manual'
         EmailSubject    = 'New article: {Title}'
         EmailBody       = "Hi {PublisherName},`n`nAttached is my new article, `"{Title}`".`n`nThanks,`n{SenderName}"
@@ -163,21 +236,17 @@ function Exit-Lock($Mutex) {
 #
 # One JSON file per article in Documents\Article Editor\Articles.
 # Status is one of:
-#   Draft           the writer is writing it
-#   WaitingForEdit  the writer asked for an edit while offline; they get asked again when back online
-#   EditReady       Gemini's edit is back and waiting for the writer to check and approve it
-#   Approved        final text agreed, not sent or scheduled yet
-#   Scheduled       will be emailed at ScheduledFor
-#   Sending         being emailed right now
-#   Sent            emailed (or handed to their mail program)
-#   Missed          the laptop was off or offline for too long after its time; the writer decides
-#   Problem         sending failed; the writer decides
+#   Draft      the writer is writing it
+#   Queued     sent to the editor; goes to Gemini as soon as the laptop is online
+#   Edited     the editor's version is back (EditedText) with a note (EditSummary).
+#              The writer's own version stays in Text, untouched.
+#   Published  emailed to the publisher (PublishedAt)
+#   Problem    the editor couldn't finish (LastError); the writer can send it again
 
 $ArticleFields = [ordered]@{
-    Id = ''; Title = ''; Text = ''; EditedText = ''; EditSummary = ''; FinalText = ''
-    Status = 'Draft'; Created = ''; Modified = ''; ApprovedAt = ''; ScheduledFor = ''
-    SendingSince = ''; SentAt = ''; SentFile = ''; Attempts = 0; LastError = ''; Note = ''
-    RemindedAt = ''; Notified = ''
+    Id = ''; Title = ''; Text = ''; EditedText = ''; EditSummary = ''
+    Status = 'Draft'; Created = ''; Modified = ''; QueuedAt = ''; EditedAt = ''
+    PublishedAt = ''; PublishedFile = ''; LastError = ''; Note = ''
 }
 
 function Get-ArticlePath([string]$Id) { return (Join-Path $ArticlesDir "$Id.json") }
@@ -259,30 +328,34 @@ function Remove-ArticleToBin([string]$Id) {
 
 function Get-StatusText($Article) {
     switch ($Article.Status) {
-        'Draft'          { return 'Writing' }
-        'WaitingForEdit' { return 'Waiting for internet' }
-        'EditReady'      { return 'Edit ready to check' }
-        'Approved'       { return 'Approved, not sent' }
-        'Scheduled'      { $t = Get-Time $Article.ScheduledFor; if ($t) { return 'Sends ' + $t.LocalDateTime.ToString('ddd MMM d, h:mm tt') } else { return 'Scheduled' } }
-        'Sending'        { return 'Sending' }
-        'Sent'           { $t = Get-Time $Article.SentAt; if ($t) { return 'Sent ' + $t.LocalDateTime.ToString('MMM d') } else { return 'Sent' } }
-        'Missed'         { return 'Missed its time' }
-        'Problem'        { return "Didn't send" }
-        default          { return [string]$Article.Status }
+        'Draft'     { return 'Writing' }
+        'Queued'    { return 'With the editor' }
+        'Edited'    { return 'Edited' }
+        'Published' { $t = Get-Time $Article.PublishedAt; if ($t) { return 'Published ' + $t.LocalDateTime.ToString('MMM d') } else { return 'Published' } }
+        'Problem'   { return 'Needs another try' }
+        default     { return 'Writing' }
     }
 }
 
-# What should happen to a scheduled article right now: NotScheduled, NotDue, Due or TooLate.
-function Get-DueState($Article, $Config) {
-    if ($Article.Status -ne 'Scheduled') { return 'NotScheduled' }
-    $when = Get-Time $Article.ScheduledFor
-    if ($null -eq $when) { return 'NotDue' }
-    $now = [DateTimeOffset]::Now
-    if ($when -gt $now) { return 'NotDue' }
-    $limit = 24.0
-    try { $limit = [double]$Config.LateLimitHours } catch { }
-    if (($now - $when).TotalHours -gt $limit) { return 'TooLate' }
-    return 'Due'
+# The text that gets published: the editor's version if there is one, otherwise the writer's.
+function Get-PublishText($Article) {
+    if ($Article.EditedText -and $Article.Status -in @('Edited', 'Published')) { return [string]$Article.EditedText }
+    return [string]$Article.Text
+}
+
+# Small settings the program keeps for itself (next edit try, last update check).
+function Get-State {
+    try { if (Test-Path -LiteralPath $StatePath) { return ([IO.File]::ReadAllText($StatePath, [Text.Encoding]::UTF8) | ConvertFrom-Json) } } catch { }
+    return [pscustomobject]@{}
+}
+function Set-StateValue([string]$Key, $Val) {
+    # (Not named $Name/$Body: those belong to Use-Lock and would be hidden inside the block.)
+    $__key = $Key; $__val = $Val
+    Use-Lock 'ChatGPTEditorState' {
+        $st = Get-State
+        if ($st.PSObject.Properties[$__key]) { $st.$__key = $__val } else { $st | Add-Member -NotePropertyName $__key -NotePropertyValue $__val }
+        [IO.File]::WriteAllText($StatePath, ($st | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
+    }
 }
 
 # ---------------------------------------------------------------- being online
@@ -443,53 +516,6 @@ $ApiJob = {
     }
 }
 
-function Invoke-WithProgress([scriptblock]$Script, [object[]]$Arguments, [string]$Message) {
-    $script:cancelRequested = $false
-    $job = Start-Job -ScriptBlock $Script -ArgumentList $Arguments
-
-    $pf = New-Object System.Windows.Forms.Form
-    $pf.Text = $AppName
-    $pf.Size = New-Object System.Drawing.Size(560, 240)
-    $pf.StartPosition = 'CenterScreen'
-    $pf.FormBorderStyle = 'FixedDialog'
-    $pf.MaximizeBox = $false
-    $pf.MinimizeBox = $false
-    $pf.ControlBox = $false
-    $pf.TopMost = $true
-    $pf.Font = $BigFont
-
-    $label = New-Object System.Windows.Forms.Label
-    $label.Location = New-Object System.Drawing.Point(20, 20)
-    $label.Size = New-Object System.Drawing.Size(510, 120)
-    $label.Text = $Message
-    $pf.Controls.Add($label)
-
-    $cancel = New-Object System.Windows.Forms.Button
-    $cancel.Text = 'Cancel'
-    $cancel.Size = New-Object System.Drawing.Size(110, 38)
-    $cancel.Location = New-Object System.Drawing.Point(420, 145)
-    $cancel.Add_Click({ $script:cancelRequested = $true })
-    $pf.Controls.Add($cancel)
-
-    $pf.Show()
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    while ($job.State -eq 'Running' -or $job.State -eq 'NotStarted') {
-        [System.Windows.Forms.Application]::DoEvents()
-        if ($script:cancelRequested) {
-            Stop-Job $job -ErrorAction SilentlyContinue
-            Remove-Job $job -Force -ErrorAction SilentlyContinue
-            $pf.Close(); $pf.Dispose()
-            return $null
-        }
-        $label.Text = "$Message`r`n`r`n$([int]$clock.Elapsed.TotalSeconds) seconds so far..."
-        Start-Sleep -Milliseconds 200
-    }
-    $pf.Close(); $pf.Dispose()
-    $result = Receive-Job $job -ErrorAction SilentlyContinue
-    Remove-Job $job -Force -ErrorAction SilentlyContinue
-    return $result
-}
-
 function New-EditResult([bool]$Ok, [string]$Message, [bool]$Offline = $false, [bool]$Cancelled = $false, [string]$EditedText = '', [string]$Note = '', [string]$Limit = '') {
     # Limit is 'minute' or 'day' when Google's free-tier limit stopped the edit.
     return [pscustomobject]@{ Ok = $Ok; Message = $Message; Offline = $Offline; Cancelled = $Cancelled; EditedText = $EditedText; Note = $Note; Limit = $Limit }
@@ -521,7 +547,14 @@ function Get-EditRequest([string]$Title, [string]$Text) {
     if (-not $instructions) { $instructions = 'Please copy edit the article below. Fix spelling, grammar and punctuation, keep my voice, and reply with only the edited article.' }
     $writer = 'the writer'
     if ($script:EditWriterName) { $writer = $script:EditWriterName }
+    # Optional voice and style guide for this writer (voice.txt next to the program). It is kept
+    # out of the public code and out of updates, so it stays the writer's own.
+    $voice = ''
+    $voicePath = Join-Path $AppDir 'voice.txt'
+    if (Test-Path -LiteralPath $voicePath) { $voice = (Get-Content -LiteralPath $voicePath -Raw -Encoding UTF8).Trim() }
+    $instructions = $instructions.Replace('{VoiceGuide}', $voice)
     $instructions = $instructions.Replace('{Title}', $Title).Replace('{Writer}', $writer)
+    $instructions = $instructions -replace "(\r?\n){3,}", "`n`n"
     $body = ($Text -replace "`r`n", "`n").Trim()
     return "$instructions`n`n----- ARTICLE -----`n`n$body"
 }
@@ -548,7 +581,8 @@ function Get-GeminiErrorText($Body) {
 }
 
 # Sends one article to Gemini for a copy edit. Never throws for Gemini problems: check .Ok.
-function Invoke-Edit([string]$Text, [string]$Title, $Config, [string]$ProgressNote = '') {
+# Runs with no window (from Background.ps1), so it never shows anything itself.
+function Invoke-Edit([string]$Text, [string]$Title, $Config) {
     $script:EditWriterName = [string]$Config.SenderName
     if (-not $Config.GeminiKey) { return (New-EditResult $false "There's no Gemini key set up yet. $(Get-HelpLine $Config)") }
     $apiKey = Unprotect-Secret $Config.GeminiKey
@@ -561,34 +595,30 @@ function Invoke-Edit([string]$Text, [string]$Title, $Config, [string]$ProgressNo
     $uri = "$GeminiBase/$($Config.Model):generateContent"
 
     $words = Get-WordCount $Text
-    $what = "Gemini is editing `"$Title`" ($words words)."
-    if ($ProgressNote) { $what = "$ProgressNote`r`n$what" }
-    $outcome = Invoke-WithProgress $ApiJob @($uri, $apiKey, $json) "$what`r`nThis usually takes a minute or less. You can leave this window alone."
-    if ($null -eq $outcome) { return (New-EditResult $false 'Cancelled.' $false $true) }
-    if ($outcome -is [array]) { $outcome = $outcome[-1] }
+    $outcome = & $ApiJob $uri $apiKey $json
 
     if (-not $outcome.Ok) {
         $e = Get-GeminiErrorText $outcome.Body
         Write-Log "Gemini error $($outcome.Status) $($e.Status) $($e.Reason): $($e.Message) $($outcome.Message)"
         $daily = ([string]$outcome.Body -match '(?i)PerDay|per day|daily')
         if ($outcome.Status -eq 429 -or $e.Status -eq 'RESOURCE_EXHAUSTED') {
-            if ($daily) { return (New-EditResult $false "Google's free editing allowance for today is used up. Nothing is lost.`r`n`r`nYour article is saved. Try again tomorrow (it resets overnight), or approve it as you wrote it." $false $false '' '' 'day') }
-            return (New-EditResult $false "Gemini is getting a lot of requests from this laptop right now, which the free plan limits. Nothing is lost.`r`n`r`nWait a minute or two, then click 'Edit with Gemini' again." $false $false '' '' 'minute')
+            if ($daily) { return (New-EditResult $false "Google's free editing allowance for today is used up. It will try again tomorrow by itself." $false $false '' '' 'day') }
+            return (New-EditResult $false "Google's free plan asked to slow down. It will try again in a few minutes by itself." $false $false '' '' 'minute')
         }
         if ($e.Reason -match 'API_KEY' -or $e.Message -match '(?i)api key' -or $outcome.Status -in @(401, 403)) {
-            return (New-EditResult $false "Google didn't accept the key this program uses. Your article is saved. $(Get-HelpLine $Config)")
+            return (New-EditResult $false "Google didn't accept the editing key. $(Get-HelpLine $Config)")
         }
-        if ($outcome.Status -eq 404) { return (New-EditResult $false "Google says the editing model ($($Config.Model)) isn't available any more. Your article is saved. $(Get-HelpLine $Config)") }
-        if ($outcome.Status -in @(500, 503, 504)) { return (New-EditResult $false "Gemini is busy right now. Your article is saved. Try again in a few minutes.") }
+        if ($outcome.Status -eq 404) { return (New-EditResult $false "Google says the editing model ($($Config.Model)) isn't available any more. $(Get-HelpLine $Config)") }
+        if ($outcome.Status -in @(500, 503, 504)) { return (New-EditResult $false "The editor is busy right now. It will try again in a few minutes by itself." $false $false '' '' 'minute') }
         if ($outcome.Status -eq 0) { return (New-EditResult $false "I couldn't reach Gemini. The internet may have dropped." $true) }
-        return (New-EditResult $false "Gemini couldn't edit this one ($($outcome.Status)). Your article is saved. $(Get-HelpLine $Config)")
+        return (New-EditResult $false "Gemini couldn't edit this one ($($outcome.Status)). $(Get-HelpLine $Config)")
     }
 
     try { $response = $outcome.Body | ConvertFrom-Json }
     catch { return (New-EditResult $false "Gemini's answer came back garbled. Please try again.") }
     if ($response.promptFeedback -and $response.promptFeedback.blockReason) {
         Write-Log "Gemini blocked the request: $($response.promptFeedback.blockReason)"
-        return (New-EditResult $false "Gemini wouldn't edit this article. You can still approve it as you wrote it.")
+        return (New-EditResult $false "The editor wouldn't edit this article. You can still publish it as you wrote it.")
     }
     $cand = @($response.candidates)[0]
     $sb = New-Object System.Text.StringBuilder
@@ -602,16 +632,16 @@ function Invoke-Edit([string]$Text, [string]$Title, $Config, [string]$ProgressNo
     if ($cand) { $finish = [string]$cand.finishReason }
     if ($finish -eq 'MAX_TOKENS') {
         Write-Log "Gemini stopped early (MAX_TOKENS), $words words."
-        return (New-EditResult $false "This article was too long for Gemini to finish in one go. Try splitting it into two articles.")
+        return (New-EditResult $false "This article was too long for the editor to finish in one go. Try splitting it into two articles.")
     }
     if ($sb.Length -eq 0) {
         Write-Log "Gemini returned no text. finishReason=$finish"
-        if ($finish -and $finish -ne 'STOP') { return (New-EditResult $false "Gemini wouldn't edit this article. You can still approve it as you wrote it.") }
+        if ($finish -and $finish -ne 'STOP') { return (New-EditResult $false "The editor wouldn't edit this article. You can still publish it as you wrote it.") }
         return (New-EditResult $false "Gemini sent back an empty answer. Please try again.")
     }
     $split = Split-EditAnswer $sb.ToString()
     if (-not $split.Article.Trim()) { return (New-EditResult $false "Gemini sent back only notes, not the article. Please try again.") }
-    if (-not $split.Note) { $split.Note = "Gemini didn't leave a note this time. Compare the two sides to see what changed." }
+    if (-not $split.Note) { $split.Note = "The editor didn't leave a note this time. Click See my original to compare." }
     Write-Log "Edited OK with $($Config.Model), $words words."
     return (New-EditResult $true '' $false $false (Repair-EditedText $split.Article $Text) $split.Note)
 }
@@ -626,7 +656,7 @@ function Expand-Template([string]$Template, $Config, [string]$Title) {
 function Show-EmailWindow([string]$To, [string]$Subject, [string]$Body, [string]$AttachmentName) {
     $form = New-Object System.Windows.Forms.Form
     $form.Text = "$AppName  -  Email to publisher"
-    $form.Size = New-Object System.Drawing.Size(720, 560)
+    $form.Size = New-Object System.Drawing.Size(1000, 720)
     $form.StartPosition = 'CenterScreen'
     $form.Font = $BigFont
 
@@ -635,9 +665,9 @@ function Show-EmailWindow([string]$To, [string]$Subject, [string]$Body, [string]
         $l = New-Object System.Windows.Forms.Label
         $l.Text = "$($pair[0])  $($pair[1])"
         $l.Location = New-Object System.Drawing.Point(15, $y)
-        $l.Size = New-Object System.Drawing.Size(670, 28)
+        $l.Size = New-Object System.Drawing.Size(940, 34)
         $form.Controls.Add($l)
-        $y += 32
+        $y += 40
     }
     $ls = New-Object System.Windows.Forms.Label
     $ls.Text = 'Subject:'
@@ -646,33 +676,36 @@ function Show-EmailWindow([string]$To, [string]$Subject, [string]$Body, [string]
     $form.Controls.Add($ls)
     $subjectBox = New-Object System.Windows.Forms.TextBox
     $subjectBox.Text = $Subject
-    $subjectBox.Location = New-Object System.Drawing.Point(95, $y)
-    $subjectBox.Size = New-Object System.Drawing.Size(590, 30)
+    $subjectBox.Location = New-Object System.Drawing.Point(120, $y)
+    $subjectBox.Size = New-Object System.Drawing.Size(835, 36)
     $subjectBox.Anchor = 'Top, Left, Right'
     $form.Controls.Add($subjectBox)
-    $y += 42
+    $y += 52
 
     $bodyBox = New-Object System.Windows.Forms.TextBox
     $bodyBox.Multiline = $true
     $bodyBox.ScrollBars = 'Vertical'
     $bodyBox.Text = ConvertTo-WindowsNewlines $Body
+    $bodyBox.Font = $TextFont
     $bodyBox.Location = New-Object System.Drawing.Point(15, $y)
-    $bodyBox.Size = New-Object System.Drawing.Size(670, (420 - $y))
+    $bodyBox.Size = New-Object System.Drawing.Size(940, (570 - $y))
     $bodyBox.Anchor = 'Top, Bottom, Left, Right'
     $form.Controls.Add($bodyBox)
 
     $send = New-Object System.Windows.Forms.Button
     $send.Text = 'Send it'
-    $send.Size = New-Object System.Drawing.Size(140, 42)
-    $send.Location = New-Object System.Drawing.Point(545, 440)
+    $send.Size = New-Object System.Drawing.Size(180, 54)
+    $send.Font = $ButtonFont
+    $send.Location = New-Object System.Drawing.Point(775, 590)
     $send.Anchor = 'Bottom, Right'
     $send.DialogResult = [System.Windows.Forms.DialogResult]::OK
     $form.Controls.Add($send)
 
     $cancel = New-Object System.Windows.Forms.Button
     $cancel.Text = "Don't send"
-    $cancel.Size = New-Object System.Drawing.Size(140, 42)
-    $cancel.Location = New-Object System.Drawing.Point(390, 440)
+    $cancel.Size = New-Object System.Drawing.Size(180, 54)
+    $cancel.Font = $ButtonFont
+    $cancel.Location = New-Object System.Drawing.Point(580, 590)
     $cancel.Anchor = 'Bottom, Right'
     $cancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
     $form.Controls.Add($cancel)
@@ -705,13 +738,12 @@ function Send-Smtp($Config, [string]$To, [string]$Subject, [string]$Body, [strin
     finally { $attachment.Dispose(); $msg.Dispose(); $client.Dispose() }
 }
 
-# Emails one approved article to the publisher as a Word attachment.
+# Emails one article to the publisher as a Word attachment.
 # $Interactive = $true when the writer clicked a button (they can look the email over first).
-# $Interactive = $false for scheduled sends with nobody watching.
+# $Interactive = $false when nobody is watching (not used by the app today).
 # Returns Done (false if the writer chose not to send), Message and File. Throws if sending failed.
 function Send-Article($Article, $Config, [bool]$Interactive) {
-    $text = [string]$Article.FinalText
-    if (-not $text) { $text = [string]$Article.Text }
+    $text = Get-PublishText $Article
     $title = [string]$Article.Title
     Initialize-DataFolders
     $file = Get-UniquePath $SentDir (Get-SafeFileName $title) '.docx'
@@ -747,7 +779,7 @@ function Send-Article($Article, $Config, [bool]$Interactive) {
             return [pscustomobject]@{ Done = $true; File = $file; Message = $note }
         }
         'smtp' {
-            if ($Interactive) {
+            if ($Interactive -and $Config.ReviewEmail -eq $true) {
                 $draft = Show-EmailWindow $to $subject $body ([IO.Path]::GetFileName($file))
                 if (-not $draft.Send) {
                     Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
@@ -771,22 +803,30 @@ function Send-Article($Article, $Config, [bool]$Interactive) {
     }
 }
 
-# Starts the writing app in the background (used by the sender when something needs the writer).
-function Start-EditorApp {
-    if (Test-Path -LiteralPath $LauncherPath) {
-        Start-Process -FilePath $LauncherPath -ArgumentList 'CGE:FROM-SENDER'
-    } else {
-        $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        Start-Process -FilePath $ps -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden', '-File', "`"$(Join-Path $AppDir 'ChatGPTEditor.ps1')`"", 'CGE:FROM-SENDER')
+# ---------------------------------------------------------------- publishing
+#
+# The Publish button calls Publish-Article. Today "publishing" means emailing the article to
+# the publisher as a Word file. A fuller publishing process can replace this one function later
+# (for example a publisher's website or a review step) without touching the rest of the app:
+# set PublishMethod in config.json and add a branch here.
+# Returns Done, Message and File. Throws if publishing failed.
+function Publish-Article($Article, $Config) {
+    $method = 'email'
+    if ($Config.PublishMethod) { $method = [string]$Config.PublishMethod }
+    switch ($method) {
+        'email' { return (Send-Article $Article $Config $true) }
+        default { throw "Publishing method '$method' isn't set up yet." }
     }
 }
 
-# Starts the background sender now (used by the app when something is due).
-function Start-Sender {
+# Starts Background.ps1 with no window: it edits waiting articles and checks for updates.
+function Start-Background([switch]$EditsOnly) {
+    $extra = @()
+    if ($EditsOnly) { $extra = @('-EditsOnly') }
     if (Test-Path -LiteralPath $LauncherPath) {
-        Start-Process -FilePath $LauncherPath -ArgumentList '--send'
+        Start-Process -FilePath $LauncherPath -ArgumentList (@('--background') + $extra)
     } else {
         $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        Start-Process -FilePath $ps -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$(Join-Path $AppDir 'Send-Scheduled.ps1')`"")
+        Start-Process -FilePath $ps -WindowStyle Hidden -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$(Join-Path $AppDir 'Background.ps1')`"") + $extra)
     }
 }
