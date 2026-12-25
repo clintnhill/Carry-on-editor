@@ -29,6 +29,12 @@ def main():
         sys.exit("Couldn't find $ProgramVersion in Common.ps1")
     with open(common, 'w', encoding='utf-8', newline='') as f:
         f.write(text)
+    nsi = os.path.join(root, 'installer', 'ArticleEditorSetup.nsi')
+    if os.path.exists(nsi):
+        t = open(nsi, encoding='utf-8').read()
+        t = re.sub(r'!define APPVER "[0-9.]+"', '!define APPVER "%s"' % version, t)
+        with open(nsi, 'w', encoding='utf-8', newline='') as f:
+            f.write(t)
     files = []
     for name in FILES:
         with open(os.path.join(root, name), 'rb') as f:

@@ -28,7 +28,7 @@ Runs on Windows PowerShell 5.1, which ships with Windows 10 and 11. Nothing else
 
 ## Install
 
-**Setup program:** build it with `makensis -DVOICE=/path/to/voice.txt installer/ArticleEditorSetup.nsi` (NSIS 3; leave out `-DVOICE=...` to build without a voice guide). It writes `dist/ArticleEditorSetup.exe`. Copy that to the laptop, sign in to Windows as the writer and double-click it. No admin rights needed.
+**Setup program:** download `ArticleEditorSetup.exe` from this repository's Releases page (GitHub builds it automatically whenever `version.json` gets a new version). To add the writer's voice guide, put `voice.txt` in the same folder as the setup program before running it. To build it yourself instead, `makensis -DVOICE=/path/to/voice.txt installer/ArticleEditorSetup.nsi` (NSIS 3; leave out `-DVOICE=...` to build without a voice guide). It writes `dist/ArticleEditorSetup.exe`. Copy that to the laptop, sign in to Windows as the writer and double-click it. No admin rights needed.
 
 1. The first page explains what it does. The second has a link to Google AI Studio to get the free Gemini key.
 2. Click **Install**. A setup window asks for the key, the writer's name, the publisher's email, how email is sent and the update settings. When it says "All set", press Enter.
@@ -46,7 +46,7 @@ The background task (at sign-in and every 15 minutes) checks `version.json` in t
 - **Public repository:** nothing else needed. Nothing personal is in it.
 - **Private repository:** setup asks for a GitHub token. Use a fine-grained token with **Contents: Read-only** on this one repository only. It's stored encrypted for the writer's Windows account.
 
-To ship an update: change the files, run `python3 tools/make-version.py 2.0.1` (a higher number), commit and push. Laptops update within a few hours, when the app is closed.
+To ship an update: change the files, run `python3 tools/make-version.py 2.0.1` (a higher number), commit and push. Laptops update within a few hours, when the app is closed, and GitHub publishes a new setup program on the Releases page.
 
 How it stays safe: it only updates the files listed in `version.json` (program files and `instructions.txt`, never articles, `config.json` or `voice.txt`); every download must match its SHA-256 in the list and every script must parse; the old files are backed up and put back if anything fails. The checksums catch damaged or cut-off downloads. They don't prove who wrote the update, so protect who can push to this repository.
 

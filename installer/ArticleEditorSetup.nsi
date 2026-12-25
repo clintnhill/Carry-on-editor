@@ -86,6 +86,10 @@ Section "Install"
 !ifdef VOICE
     File "/oname=voice.txt" "${VOICE}"
 !endif
+    ; Or put voice.txt in the same folder as this setup program (like Downloads).
+    IfFileExists "$EXEDIR\voice.txt" 0 +3
+        CopyFiles /SILENT "$EXEDIR\voice.txt" "$INSTDIR\setup\voice.txt"
+        DetailPrint "Added the voice and style guide from $EXEDIR."
 
     DetailPrint "Opening the setup window. Answer its questions, then press Enter to close it."
     ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\setup\Install-ArticleEditor.ps1" -PauseAtEnd' $0
