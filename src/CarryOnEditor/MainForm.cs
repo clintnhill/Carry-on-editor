@@ -31,7 +31,7 @@ namespace CarryOnEditor
         readonly ElementHost host = new ElementHost();
         readonly WpfBox editor = new WpfBox();
         readonly FlowLayoutPanel actions = new FlowLayoutPanel();
-        Button sendBtn, publishBtn, takeBackBtn, wordBtn;
+        Button sendBtn, publishBtn, takeBackBtn, wordBtn, copyBtn;
         readonly StatusStrip bar = new StatusStrip();
         readonly ToolStripStatusLabel barMsg = new ToolStripStatusLabel(), barWords = new ToolStripStatusLabel(), barOnline = new ToolStripStatusLabel();
         readonly Timer tick = new Timer { Interval = 15000 };
@@ -146,7 +146,8 @@ namespace CarryOnEditor
             publishBtn = Look.MakeButton("Publish", "publish"); publishBtn.Click += (o, e) => PublishCurrent();
             takeBackBtn = Look.MakeButton("Take it back"); takeBackBtn.Click += (o, e) => TakeBack();
             wordBtn = Look.MakeButton("Save as Word file"); wordBtn.Click += (o, e) => SaveAsWord();
-            actions.Controls.AddRange(new Control[] { sendBtn, publishBtn, takeBackBtn, wordBtn });
+            copyBtn = Look.MakeButton("Copy all", "", 140); copyBtn.Click += (o, e) => CopyAll();
+            actions.Controls.AddRange(new Control[] { sendBtn, publishBtn, takeBackBtn, wordBtn, copyBtn });
 
             main.Controls.Add(host); main.Controls.Add(findBar); main.Controls.Add(gap2); main.Controls.Add(warnPanel); main.Controls.Add(gap1); main.Controls.Add(notePanel);
             main.Controls.Add(statusRow); main.Controls.Add(rule); main.Controls.Add(titleBox); main.Controls.Add(actions);
@@ -316,7 +317,7 @@ namespace CarryOnEditor
             publishBtn.Visible = a.Status != "Queued";
             Look.Retext(publishBtn, a.Status == "Published" ? "Publish again" : "Publish");
             takeBackBtn.Visible = a.Status == "Queued";
-            wordBtn.Visible = true;
+            wordBtn.Visible = true; copyBtn.Visible = true;
             barWords.Text = App.WordCount(editor.Text) + " words";
         }
 
@@ -470,6 +471,14 @@ namespace CarryOnEditor
                 try { Docx.Write(d.FileName, a.Title, showingOriginal ? a.MyOriginal : a.ShownText); barMsg.Text = "Saved " + Path.GetFileName(d.FileName); }
                 catch (Exception ex) { Dialogs.Info(this, "I couldn't save that Word file. " + ex.Message); }
             }
+        }
+
+        void CopyAll()
+        {
+            var text = editor.Text;
+            if (text.Trim().Length == 0) { barMsg.Text = "There's nothing to copy yet."; return; }
+            try { Clipboard.SetText(App.Windows(text)); barMsg.Text = "Copied the whole article. Paste it anywhere with Ctrl+V."; }
+            catch (Exception ex) { barMsg.Text = "I couldn't copy it: " + ex.Message; }
         }
 
         void PickFiles()
