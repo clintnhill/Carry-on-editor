@@ -92,7 +92,7 @@ namespace CarryOnEditor
             bccMe = new CheckBox { Text = "Send me a copy", Location = new Point(330, sy), AutoSize = true, Checked = s.SmtpBccMe };
             reviewEmail = new CheckBox { Text = "Let me look the email over first", Location = new Point(560, sy), AutoSize = true, Checked = s.ReviewEmail };
             smtpPanel.Controls.Add(bccMe); smtpPanel.Controls.Add(reviewEmail);
-            var test = Look.MakeButton("Send me a test email", "", 260); test.Height = 46; test.Font = Look.Small; test.Location = new Point(330, sy + 44);
+            var test = Look.MakeButton("Check email", "", 220); test.Height = 46; test.Font = Look.Small; test.Location = new Point(330, sy + 44);
             test.Click += (o, e) => TestEmail(test);
             smtpPanel.Controls.Add(test);
             void Fill(string host)
@@ -208,22 +208,14 @@ namespace CarryOnEditor
             finally { b.Enabled = true; b.Text = old; }
         }
 
-        async void TestEmail(Button b)
+        void TestEmail(Button b)
         {
             var t = new Settings
             {
                 SmtpFrom = smtpFrom.Text.Trim(), SmtpHost = smtpHost.Text.Trim(), SmtpUser = smtpUser.Text.Trim(),
                 SmtpPassword = App.Protect(smtpPass.Text), SmtpPort = int.TryParse(smtpPort.Text.Trim(), out var p) ? p : 587, SenderName = name.Text.Trim(), SmtpBccMe = false
             };
-            if (!t.SmtpFrom.Contains("@") || t.SmtpHost.Length == 0) { Dialogs.Info(this, "Fill in your email address and the mail server first."); return; }
-            b.Enabled = false; var old = b.Text; b.Text = "Sending...";
-            try
-            {
-                await System.Threading.Tasks.Task.Run(() => Mail.Send(t, t.SmtpFrom, App.Name + " test", "If you can read this, " + App.Name + " can send email from this laptop.", null));
-                Dialogs.Info(this, $"It worked. A test email went to {t.SmtpFrom}. Click Save to keep these settings.");
-            }
-            catch (Exception ex) { Dialogs.Info(this, "The test email didn't go through. " + ex.Message); }
-            finally { b.Enabled = true; b.Text = old; }
+            using (var f = new EmailCheckForm(t)) f.ShowDialog(this);
         }
 
         void CheckKey()

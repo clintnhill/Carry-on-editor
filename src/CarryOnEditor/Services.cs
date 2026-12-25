@@ -379,6 +379,8 @@ namespace CarryOnEditor
             if (all.Contains("5.7.8") || all.Contains("535") || all.IndexOf("Username and Password not accepted", StringComparison.OrdinalIgnoreCase) >= 0 || all.Contains("5.7.0") || all.Contains("5.7.9"))
                 return gmail ? "Gmail didn't accept the email address and password. Gmail needs a 16-letter app password (made at myaccount.google.com/apppasswords), not the regular password, and the address has to be a Gmail or Google Workspace account."
                              : "The mail server didn't accept the email address and password.";
+            if (all.Contains("AuthenticationException") || all.IndexOf("SSL", StringComparison.Ordinal) >= 0 || all.IndexOf("TLS", StringComparison.Ordinal) >= 0 || all.IndexOf("certificate", StringComparison.OrdinalIgnoreCase) >= 0)
+                return $"The encrypted connection to {s.SmtpHost} failed. Antivirus email scanning (McAfee does this) is the usual cause.";
             if (all.IndexOf("5.7.", StringComparison.Ordinal) >= 0 || all.IndexOf("auth", StringComparison.OrdinalIgnoreCase) >= 0)
                 return "The mail server wouldn't let this account send. Check the email address and password in Settings.";
             if (all.IndexOf("timed out", StringComparison.OrdinalIgnoreCase) >= 0 || all.Contains("SocketException"))
@@ -437,7 +439,7 @@ namespace CarryOnEditor
                             subject = r.subject; body = r.body;
                         }
                         try { Mail.Send(s, to, subject, body, file); }
-                        catch (InvalidOperationException ex) { throw new InvalidOperationException(ex.Message + "\r\n\r\nYour Word file is saved in Sent copies, so nothing is lost." + s.HelpLine); }
+                        catch (InvalidOperationException ex) { throw new InvalidOperationException(ex.Message + "\r\n\r\nTo see exactly where it goes wrong, open Settings and click Check email.\r\n\r\nYour Word file is saved in Sent copies, so nothing is lost." + s.HelpLine); }
                         App.Log("Emailed " + a.Title + " to " + to);
                         return new PublishResult { Done = true, File = file, Message = "Sent to " + to + "." };
                     }
