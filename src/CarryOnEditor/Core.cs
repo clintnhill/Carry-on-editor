@@ -187,6 +187,7 @@ namespace CarryOnEditor
         public string NextEditTry { get; set; } = "";
         public bool MovedFromOldVersion { get; set; } = false;
         public bool ArticlesBroughtOver { get; set; } = false;
+        public bool SetupDone { get; set; } = false;
         public bool FolderNoticeShown { get; set; } = false;
 
         static readonly object fileLock = new object();

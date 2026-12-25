@@ -41,6 +41,21 @@ namespace CarryOnEditor
         }
     }
 
+    public static class Fit
+    {
+        // Keeps a window inside the screen (laptops with display scaling have less room than it looks).
+        public static void ToScreen(Form f)
+        {
+            f.Load += (o, e) =>
+            {
+                var area = Screen.FromControl(f).WorkingArea;
+                int w = Math.Min(f.Width, area.Width - 20), h = Math.Min(f.Height, area.Height - 20);
+                f.Size = new Size(w, h);
+                f.Location = new Point(area.Left + (area.Width - w) / 2, area.Top + (area.Height - h) / 2);
+            };
+        }
+    }
+
     // A large, plain message box with buttons labelled in words.
     public static class Dialogs
     {

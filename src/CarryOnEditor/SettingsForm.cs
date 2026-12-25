@@ -11,6 +11,7 @@ namespace CarryOnEditor
     public class SettingsForm : Form
     {
         readonly Settings s;
+        public bool WantsWizard;
         readonly TabControl tabs = new TabControl();
         TextBox key, name, pubName, pubEmail, folder, model, help, smtpFrom, smtpHost, smtpPort, smtpUser, smtpPass;
         ComboBox mailMode;
@@ -22,7 +23,7 @@ namespace CarryOnEditor
         {
             s = settings;
             Text = App.Name + " settings"; Font = Look.Big; Size = new Size(1220, 900); MinimumSize = new Size(1000, 760);
-            StartPosition = FormStartPosition.CenterParent; BackColor = Color.White; AutoScaleMode = AutoScaleMode.Dpi;
+            StartPosition = FormStartPosition.CenterParent; BackColor = Color.White; AutoScaleMode = AutoScaleMode.Dpi; Fit.ToScreen(this);
             tabs.Dock = DockStyle.Fill; tabs.Font = new Font("Segoe UI Semibold", 15f); tabs.Padding = new Point(18, 8);
             tabs.TabPages.Add(SetupTab());
             tabs.TabPages.Add(EmailTab());
@@ -124,6 +125,9 @@ namespace CarryOnEditor
             model = Field(page, "Editing model", ref y, s.Model, false, 420);
             help = Field(page, "Who to call for help", ref y, s.HelpContact);
             page.Controls.Add(new Label { Text = "Version " + App.VersionText, Location = new Point(24, y + 10), AutoSize = true, ForeColor = Look.Muted, Font = Look.Small });
+            var walk = Look.MakeButton("Walk me through setup", "", 280); walk.Height = 46; walk.Font = Look.Small; walk.Location = new Point(584, y);
+            walk.Click += (o, e) => { WantsWizard = true; Close(); };
+            page.Controls.Add(walk);
             var upd = Look.MakeButton("Check for updates", "", 240); upd.Height = 46; upd.Font = Look.Small; upd.Location = new Point(330, y);
             upd.Click += (o, e) => CheckUpdates(upd);
             page.Controls.Add(upd);

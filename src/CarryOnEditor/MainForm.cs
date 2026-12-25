@@ -191,11 +191,7 @@ namespace CarryOnEditor
             Reload();
             if (list.Items.Count > 0) list.Items[0].Selected = true; else ShowEmpty();
             AddFiles(filesToAdd);
-            if (!settings.IsSetUp)
-            {
-                Dialogs.Info(this, "Welcome to " + App.Name + ". Let's set it up first: the free Gemini key, your name and your publisher's email. It only takes a minute.");
-                OpenSettings();
-            }
+            if (!settings.SetupDone) RunWizard();
             barOnline.Text = "Checking the internet...";
             Task.Run(() => { var on = App.Online(); BeginInvoke((Action)(() => SetOnline(on))); Updater.Check(settings); BeginInvoke((Action)ShowUpdateNote); });
             tick.Start();
@@ -582,10 +578,22 @@ namespace CarryOnEditor
             barMsg.Text = $"\"{name}\" isn't in the editor's version. Click See my original to find it in yours.";
         }
 
+        public void RunWizard()
+        {
+            SaveCurrent();
+            using (var w = new SetupWizard(settings)) w.ShowDialog(this);
+            settings = Settings.Load();
+            UpdateBanner();
+            lastStatus.Clear(); Reload();
+            Show(Current());
+        }
+
         void OpenSettings()
         {
             SaveCurrent();
-            using (var f = new SettingsForm(settings)) f.ShowDialog(this);
+            bool wizard;
+            using (var f = new SettingsForm(settings)) { f.ShowDialog(this); wizard = f.WantsWizard; }
+            if (wizard) { settings = Settings.Load(); RunWizard(); return; }
             settings = Settings.Load();
             UpdateBanner();
             lastStatus.Clear(); Reload();

@@ -15,7 +15,7 @@ Double-click it, signed in to Windows as the writer. No admin rights needed. The
 
 To include the writer's private voice guide and names list, put `voice.txt` and `names.txt` in the same folder as the setup program before running it. They're never in this repository.
 
-The first time the app opens it asks for the free Gemini key (from https://aistudio.google.com/apikey), the writer's name and the publisher's email. On the free plan, Google may use what is sent to improve its products.
+The first time the app opens, a step-by-step setup walks through the free Gemini key (from https://aistudio.google.com/apikey), names, the publisher, email, the voice guide and names list (found in Downloads by itself) and the save folder. Settings has "Walk me through setup" to run it again. On the free plan, Google may use what is sent to improve its products.
 
 ## Settings
 
