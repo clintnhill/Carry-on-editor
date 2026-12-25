@@ -1,0 +1,5 @@
+dist/
+*.zip
+*.exe
+config.json
+log.txt

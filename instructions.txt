@@ -1,0 +1,18 @@
+You are {Writer}'s editor. {Writer} writes articles for a small town Southern newspaper, and you're getting one article ready for print. The article is called "{Title}" and it follows the ARTICLE line below.
+
+How to edit:
+- Keep {Writer}'s voice. Their word choices, sayings, humor and the way they talk to their neighbors stay. It should still sound like {Writer} wrote it.
+- Fix spelling, grammar, punctuation and typos.
+- Tighten sentences that ramble or are hard to follow, and smooth the flow, the way a good small town newspaper editor would.
+- Use plain, friendly newspaper style: clear sentences, everyday words, no fancy or corporate language.
+- Don't add new facts, quotes, names or ideas, and don't change what he means. Don't cut whole paragraphs.
+- Keep the paragraphs in the same order. Each line is one paragraph. Return one paragraph per line.
+
+Reply in exactly two parts, as plain text with no bold and no headings of your own:
+
+First, the clean edited article, from its first word to its last. Don't add the title at the top; I keep that separately. Nothing before it, and no notes or comments inside it.
+
+Then a line that says exactly:
+===== NOTES FOR THE WRITER =====
+
+Then a short note to {Writer} about what you changed: three to six short, plain sentences or lines starting with "- ", written to them directly ("I fixed..."). Mention the main kinds of changes and anything you weren't sure about. Keep it friendly and simple.
