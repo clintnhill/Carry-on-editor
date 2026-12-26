@@ -646,6 +646,21 @@ namespace CarryOnEditor
             return template.Replace("{PublisherName}", s.PublisherName ?? "").Replace("{SenderName}", s.SenderName ?? "").Replace("{Title}", title);
         }
 
+        // A copy of the Word file named just for the title, in a small folder on this laptop.
+        static string CleanCopy(string file, string title)
+        {
+            try
+            {
+                var outbox = Path.Combine(App.SettingsDir, "Outbox");
+                Directory.CreateDirectory(outbox);
+                foreach (var old in Directory.GetFiles(outbox)) { try { File.Delete(old); } catch { } }
+                var copy = Path.Combine(outbox, App.SafeFileName(title) + ".docx");
+                File.Copy(file, copy, true);
+                return copy;
+            }
+            catch (Exception ex) { App.Log("Couldn't make the plain-named copy: " + ex.Message); return file; }
+        }
+
         // The Publish button calls this. Today publishing means emailing a Word file to the publisher.
         // A fuller publishing process can replace this one method later (PublishMethod in settings).
         public static PublishResult Publish(Article a, Settings s, Func<string, string, string, string, (bool send, string subject, string body)> review)
@@ -655,6 +670,9 @@ namespace CarryOnEditor
             Directory.CreateDirectory(Store.SentDir);
             var file = App.UniquePath(Store.SentDir, App.SafeFileName(a.Title), ".docx");
             Docx.Write(file, a.Title, a.PublishText);
+            // Sent copies keeps every try, so a second try is saved as "Title (2).docx". The publisher always
+            // gets a copy with the plain title as its name.
+            var attach = CleanCopy(file, a.Title);
             var subject = Expand(s.EmailSubject, s, a.Title);
             var body = App.Windows(Expand(s.EmailBody, s, a.Title));
             var to = s.PublisherEmail.Trim();
@@ -666,7 +684,7 @@ namespace CarryOnEditor
                         dynamic outlook = Activator.CreateInstance(t);
                         dynamic mail = outlook.CreateItem(0);
                         mail.To = to; mail.Subject = subject; mail.Body = body;
-                        mail.Attachments.Add(file);
+                        mail.Attachments.Add(attach);
                         mail.Display(false);
                         return new PublishResult { Done = true, File = file, Message = "Your email is open in Outlook with the article attached. Look it over and press Send." };
                     }
@@ -674,11 +692,11 @@ namespace CarryOnEditor
                     {
                         if (s.ReviewEmail && review != null)
                         {
-                            var r = review(to, subject, body, Path.GetFileName(file));
+                            var r = review(to, subject, body, Path.GetFileName(attach));
                             if (!r.send) { try { File.Delete(file); } catch { } return new PublishResult { Done = false, Message = "The email was not sent." }; }
                             subject = r.subject; body = r.body;
                         }
-                        try { Mail.Send(s, to, subject, body, file); }
+                        try { Mail.Send(s, to, subject, body, attach); }
                         catch (InvalidOperationException ex) { throw new InvalidOperationException(ex.Message + "\r\n\r\nTo see exactly where it goes wrong, open Settings and click Check email.\r\n\r\nYour Word file is saved in Sent copies, so nothing is lost." + s.HelpLine); }
                         App.Log("Emailed " + a.Title + " to " + to);
                         return new PublishResult { Done = true, File = file, Message = "Sent to " + to + "." };
@@ -687,8 +705,8 @@ namespace CarryOnEditor
                     {
                         var mailto = "mailto:" + to + "?subject=" + Uri.EscapeDataString(subject) + "&body=" + Uri.EscapeDataString(body);
                         Process.Start(new ProcessStartInfo(mailto) { UseShellExecute = true });
-                        Process.Start("explorer.exe", "/select,\"" + file + "\"");
-                        return new PublishResult { Done = true, File = file, Message = $"A new email to your publisher is open. Drag the highlighted file '{Path.GetFileName(file)}' into the email, then press Send." };
+                        Process.Start("explorer.exe", "/select,\"" + attach + "\"");
+                        return new PublishResult { Done = true, File = file, Message = $"A new email to your publisher is open. Drag the highlighted file '{Path.GetFileName(attach)}' into the email, then press Send." };
                     }
             }
         }

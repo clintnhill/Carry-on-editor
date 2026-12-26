@@ -576,20 +576,8 @@ namespace CarryOnEditor
 
         (bool, string, string) ReviewEmail(string to, string subject, string body, string attachment)
         {
-            using (var f = new Form { Text = App.Name + "  -  Email to publisher", Size = new Size(1000, 720), StartPosition = FormStartPosition.CenterParent, Font = Look.Big, AutoScaleMode = AutoScaleMode.Dpi })
-            {
-                var info = new Label { Text = $"To:  {to}\r\nAttached:  {attachment}", Dock = DockStyle.Top, Height = 80, Padding = new Padding(12) };
-                var subj = new TextBox { Text = subject, Dock = DockStyle.Top };
-                var bodyBox = new TextBox { Text = body, Multiline = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 18f) };
-                var row = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 84, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(12) };
-                var send = Look.MakeButton("Send it", "primary"); send.DialogResult = DialogResult.OK;
-                var cancel = Look.MakeButton("Don't send"); cancel.DialogResult = DialogResult.Cancel;
-                row.Controls.Add(send); row.Controls.Add(cancel);
-                f.Controls.Add(bodyBox); f.Controls.Add(subj); f.Controls.Add(info); f.Controls.Add(row);
-                Round.Frame(subj, 10); Round.Frame(bodyBox, 12);
-                f.AcceptButton = send; f.CancelButton = cancel;
+            using (var f = EmailReview.Build(to, subject, body, attachment, out var subj, out var bodyBox))
                 return (f.ShowDialog(this) == DialogResult.OK, subj.Text, bodyBox.Text);
-            }
         }
 
         void SaveAsWord()

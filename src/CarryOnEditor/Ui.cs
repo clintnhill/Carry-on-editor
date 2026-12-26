@@ -90,6 +90,21 @@ namespace CarryOnEditor
             Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
 
         // Puts a text box inside a rounded frame in the same spot. The text box keeps working as before.
+        // Whether the box itself is set to show. t.Visible is false for every box on a window that isn't open yet,
+        // which used to hide the frame (and the box) for good on dialogs like "Email to publisher".
+        static bool OwnVisible(Control c)
+        {
+            try
+            {
+                var m = typeof(Control).GetMethod("GetState", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new[] { typeof(int) }, null);
+                if (m != null) return (bool)m.Invoke(c, new object[] { 0x2 });   // STATE_VISIBLE in .NET Framework
+                var f = typeof(Control).GetField("is_visible", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                if (f != null) return (bool)f.GetValue(c);   // Mono, for tests
+            }
+            catch { }
+            return c.Parent == null || c.Parent.Visible ? c.Visible : true;
+        }
+
         public static Control Frame(TextBox t, int radius = 12)
         {
             var parent = t.Parent;
@@ -117,7 +132,7 @@ namespace CarryOnEditor
                 }
                 t.Anchor = t.Multiline ? AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right : AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             }
-            box.Visible = t.Visible;
+            box.Visible = OwnVisible(t);
             if (parent != null)
             {
                 int idx = parent.Controls.GetChildIndex(t);
@@ -350,6 +365,45 @@ namespace CarryOnEditor
                 }
             }
             return bmp;
+        }
+    }
+    // The "Email to publisher" window: who it goes to, the file, then the subject and message he can change.
+    // Rows size themselves to the text, so nothing is cut off at large fonts or high screen scaling.
+    public static class EmailReview
+    {
+        public static Form Build(string to, string subject, string body, string attachment, out TextBox subj, out TextBox bodyBox)
+        {
+            var f = new Form { Text = App.Name + "  -  Email to publisher", Size = new Size(1040, 780), MinimumSize = new Size(760, 600), StartPosition = FormStartPosition.CenterParent, Font = Look.Big, AutoScaleMode = AutoScaleMode.Dpi, BackColor = Color.White };
+            if (Look.AppIcon != null) f.Icon = Look.AppIcon;
+            Fit.ToScreen(f);
+            var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(20, 16, 20, 8), BackColor = Color.White };
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            Label Line(string text, Font font, Color color) => new Label { Text = text, AutoSize = true, Font = font, ForeColor = color, Margin = new Padding(0, 4, 0, 4), MaximumSize = new Size(960, 0) };
+            grid.Controls.Add(Line("To:  " + to, Look.Big, Look.Text));
+            grid.Controls.Add(Line("Attached:  " + attachment, Look.Big, Look.Text));
+            grid.Controls.Add(Line("Subject", Look.Small, Look.Muted));
+            subj = new TextBox { Text = subject, Dock = DockStyle.Fill };
+            var subjHolder = new Panel { Dock = DockStyle.Fill, Height = subj.PreferredHeight + 22, Margin = new Padding(0, 0, 0, 10) };
+            subjHolder.Controls.Add(subj);
+            grid.Controls.Add(subjHolder);
+            grid.Controls.Add(Line("Message", Look.Small, Look.Muted));
+            bodyBox = new TextBox { Text = body, Multiline = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 18f), AcceptsReturn = true };
+            var bodyHolder = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
+            bodyHolder.Controls.Add(bodyBox);
+            grid.Controls.Add(bodyHolder);
+            for (int i = 0; i < 6; i++) grid.RowStyles.Add(i == 3 ? new RowStyle(SizeType.Absolute, subjHolder.Height + 10) : new RowStyle(SizeType.AutoSize));
+            grid.RowStyles[5] = new RowStyle(SizeType.Percent, 100);
+            Round.Frame(subj, 10); Round.Frame(bodyBox, 12);
+
+            var row = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 92, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(16, 14, 16, 14), BackColor = Color.FromArgb(249, 250, 251) };
+            var send = Look.MakeButton("Send it", "primary", 180); send.DialogResult = DialogResult.OK;
+            var cancel = Look.MakeButton("Don't send", "", 180); cancel.DialogResult = DialogResult.Cancel;
+            row.Controls.Add(send); row.Controls.Add(cancel);
+            f.Controls.Add(grid); f.Controls.Add(row);
+            f.AcceptButton = send; f.CancelButton = cancel;
+            var b = bodyBox;
+            f.Shown += (o, e) => { b.Focus(); b.SelectionStart = b.TextLength; b.SelectionLength = 0; };
+            return f;
         }
     }
 }
