@@ -157,6 +157,7 @@ namespace CarryOnEditor
     public class Settings
     {
         public string Model { get; set; } = "gemini-3.5-flash-lite";
+        public string PlannerModel { get; set; } = "gemini-3.8-flash";   // the smarter model for ideas (questions, titles, outline, rough draft)
         public string GeminiKey { get; set; } = "";          // DPAPI, this Windows user only
         public string SenderName { get; set; } = "";
         public string PublisherName { get; set; } = "";

@@ -21,7 +21,7 @@ namespace CarryOnEditor
 
         Idea idea;
         int step;
-        bool busy, loading;
+        bool busy, loading, toldFellBack;
         readonly Label title = new Label();
         readonly Panel dateRow = new Panel();
         readonly DateTimePicker date = new DateTimePicker();
@@ -139,6 +139,7 @@ namespace CarryOnEditor
                     busy = false; Cursor = Cursors.Default; SetButtons(true);
                     var r = t.Result;
                     Notice(r.Ok ? "" : r.Problem);
+                    if (r.FellBack && !toldFellBack) { toldFellBack = true; Say?.Invoke("The smarter editor's free allowance for today is used up, so the everyday editor answered this time."); }
                     done(r);
                 })));
         }

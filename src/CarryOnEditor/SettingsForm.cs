@@ -13,7 +13,7 @@ namespace CarryOnEditor
         readonly Settings s;
         public bool WantsWizard;
         readonly TabControl tabs = new TabControl();
-        TextBox key, name, pubName, pubEmail, folder, model, help, smtpFrom, smtpHost, smtpPort, smtpUser, smtpPass;
+        TextBox key, name, pubName, pubEmail, folder, model, ideasModel, help, smtpFrom, smtpHost, smtpPort, smtpUser, smtpPass;
         ComboBox mailMode;
         CheckBox bccMe, reviewEmail;
         TextBox instructions, voice, names, paper, subject, emailBody;
@@ -127,6 +127,7 @@ namespace CarryOnEditor
             drive.Click += (o, e) => folder.Text = Store.DriveDefault;
             page.Controls.Add(drive); y += 60;
             model = Field(page, "Editing model", ref y, s.Model, false, 420);
+            ideasModel = Field(page, "Model for ideas", ref y, s.PlannerModel, false, 420);
             help = Field(page, "Who to call for help", ref y, s.HelpContact);
             page.Controls.Add(new Label { Text = "Version " + App.VersionText, Location = new Point(24, y + 10), AutoSize = true, ForeColor = Look.Muted, Font = Look.Small });
             var walk = Look.MakeButton("Walk me through setup", "", 280); walk.Height = 46; walk.Font = Look.Small; walk.Location = new Point(584, y);
@@ -253,6 +254,7 @@ namespace CarryOnEditor
             s.SmtpFrom = smtpFrom.Text.Trim(); s.SmtpHost = smtpHost.Text.Trim(); s.SmtpPort = port; s.SmtpUser = smtpUser.Text.Trim();
             s.SmtpPassword = App.Protect(smtpPass.Text); s.SmtpBccMe = bccMe.Checked; s.ReviewEmail = reviewEmail.Checked;
             s.Model = model.Text.Trim().Length > 0 ? model.Text.Trim() : "gemini-3.5-flash-lite";
+            s.PlannerModel = ideasModel.Text.Trim().Length > 0 ? ideasModel.Text.Trim() : "gemini-3.8-flash";
             s.HelpContact = help.Text.Trim();
             s.Paper = paper.Text.Trim(); s.EmailSubject = subject.Text.Trim().Length > 0 ? subject.Text.Trim() : "New article: {Title}";
             s.EmailBody = App.Unix(emailBody.Text).Trim().Length > 0 ? App.Unix(emailBody.Text).Trim() : Settings.DefaultEmailBody;

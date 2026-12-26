@@ -170,7 +170,9 @@ namespace CarryOnEditor
             public bool Ok;
             public string Text = "";
             public string Problem = "";
+            public int Status;
             public bool Offline;
+            public bool FellBack;          // the smarter model wasn't available, so the everyday one answered
             public Dictionary<string, object> Raw;
         }
 
@@ -215,27 +217,42 @@ Ground rules:
             return sb.ToString();
         }
 
-        static Reply Call(Settings s, string model, string prompt, bool json, bool search = false)
+        static Reply Call(Settings s, string model, string prompt, bool json, bool search = false, bool think = false)
         {
             if (!s.IsSetUp) return new Reply { Problem = "There's no Gemini key set up yet. Open Settings to add it." + s.HelpLine };
             var payload = new Dictionary<string, object>
             {
                 ["contents"] = new object[] { new Dictionary<string, object> { ["role"] = "user", ["parts"] = new object[] { new Dictionary<string, object> { ["text"] = prompt } } } }
             };
-            if (json) payload["generationConfig"] = new Dictionary<string, object> { ["responseMimeType"] = "application/json" };
+            var gen = new Dictionary<string, object>();
+            if (json) gen["responseMimeType"] = "application/json";
+            if (think && model.StartsWith("gemini-3")) gen["thinkingConfig"] = new Dictionary<string, object> { ["thinkingLevel"] = "medium" };
+            if (gen.Count > 0) payload["generationConfig"] = gen;
             if (search) payload["tools"] = new object[] { new Dictionary<string, object> { ["google_search"] = new Dictionary<string, object>() } };
             var js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
             var (status, body, error) = Gemini.Post($"{Gemini.Base}/{model}:generateContent", s.Key, js.Serialize(payload));
             if (status != 200)
             {
                 App.Log($"Planner {model} error {status}: {error} {Gemini.Truncate(body, 600)}");
+                var failed = Problem(s, status, body);
+                failed.Status = status;
+                return failed;
+            }
+            return Read(js, body);
+        }
+
+        static Reply Problem(Settings s, int status, string body)
+        {
                 if (status == 0) return new Reply { Offline = true, Problem = "I couldn't reach the editor. The internet may be down. Your story is saved, so try again once you're online." };
                 if (status == 429 || body.Contains("RESOURCE_EXHAUSTED"))
                     return new Reply { Problem = Regex.IsMatch(body, "PerDay|per day|daily", RegexOptions.IgnoreCase) ? "Google's free allowance for today is used up. Try again tomorrow." : "Google's free plan asked to slow down. Wait a minute and try again." };
                 if (status == 401 || status == 403 || body.Contains("API_KEY")) return new Reply { Problem = "Google didn't accept the editing key. Check it in Settings." + s.HelpLine };
                 if (status >= 500) return new Reply { Problem = "The editor is busy right now. Try again in a minute." };
                 return new Reply { Problem = $"The editor couldn't do that one ({status}). Try again in a minute." + s.HelpLine };
-            }
+        }
+
+        static Reply Read(JavaScriptSerializer js, string body)
+        {
             Dictionary<string, object> resp;
             try { resp = js.DeserializeObject(body) as Dictionary<string, object>; } catch { resp = null; }
             var text = new StringBuilder();
@@ -248,6 +265,19 @@ Ground rules:
                 }
             if (text.Length == 0) return new Reply { Problem = "The editor sent back an empty answer. Try again." };
             return new Reply { Ok = true, Text = text.ToString(), Raw = resp };
+        }
+
+        // Uses the smarter model for ideas, and falls back to the everyday editing model when the smarter one
+        // isn't available or its free allowance (about 20 a day) is used up.
+        static Reply Smart(Settings s, string prompt, bool json)
+        {
+            var model = string.IsNullOrWhiteSpace(s.PlannerModel) ? s.Model : s.PlannerModel.Trim();
+            var r = Call(s, model, prompt, json, think: true);
+            if (r.Ok || r.Offline || model == s.Model || !(r.Status == 404 || r.Status == 429 || r.Status == 400)) return r;
+            App.Log($"Ideas model {model} gave {r.Status}; using {s.Model} instead.");
+            var again = Call(s, s.Model, prompt, json);
+            again.FellBack = again.Ok;
+            return again;
         }
 
         static Dictionary<string, object> Json(string text)
@@ -269,22 +299,44 @@ Ground rules:
 
         public static Reply NextQuestion(Settings s, Idea i, string focus = "")
         {
-            var asked = i.Chat.Count == 0 ? "" : "\nDon't repeat a question you already asked. If he changed an answer, you may ask one follow-up about the change.";
+            var last = i.Chat.LastOrDefault(c => !c.Waiting && !c.Skipped);
             var prompt = Rules(s) + $@"
 
-Your job now: ask him ONE short question that draws out a real detail of this story that he hasn't given yet. Good things to ask about: who was there, when and where it happened, what was said, what he saw and heard, and how it ended.
-If the story seems to be about a friend or someone else, at some point ask whose story it is, whether they're OK with it running in the paper and how they'd like to be named, unless he already said.
-Ask in plain, friendly words, under 25 words. Never suggest an answer or guess a detail.{asked}
-{(focus.Length > 0 ? "\nThis time, ask about this: " + focus + "\n" : "")}
-Reply as JSON only: {{""question"": ""..."", ""enough"": true or false}}. Set enough to true when you have who, when, where, what happened and how it ended.
+You are his editor at the paper, sitting across the table from him over a cup of coffee, helping him get this story down right before he writes it. You ask one good question at a time, the way a friendly small town newspaper editor would.
+
+How he writes, so your questions suit his kind of column:
+{Voice()}
+
+Before you ask, read his whole story and everything he has told you so far. Then work out quietly, without writing it down:
+- what a reader would most want to know that he hasn't said yet,
+- which moment is the most vivid, funny or surprising and deserves more detail,
+- what in his most recent answer is worth following up.
+Then ask ONE question about the single best of those. When his last answer opened a door, follow it up rather than jumping to a new topic.
+
+Ask for things only he would know: what someone said, as near as he remembers; what it looked, sounded or smelled like; how people felt; what happened next; why it still matters to him.
+- Don't ask about anything he already told you, and don't repeat a question.
+- Don't ask a yes or no question, and don't ask two things at once.
+- Don't ask about facts anyone could look up, like dates, scores or the weather. Those get looked up later.
+- If the story is about a friend or someone else and he hasn't said, at some point ask whose story it is, whether they're OK with it running in the paper and how they'd like to be named.
+- Never suggest an answer or guess at a detail.
+
+The kind of questions a good editor asks:
+- ""You said Earl stood up and hollered at the TV. What did he holler, as near as you remember?""
+- ""What did the kitchen smell like that afternoon? Was somebody cooking?""
+- ""On the drive home that night, what were the two of you talking about?""
+- ""Why do you reckon that day stuck with you all these years?""
+
+Keep it warm and plain, under 30 words, the way you'd say it to him.
+{(last != null ? "\nHis most recent answer was to: \"" + last.Question + "\"\n" : "")}{(focus.Length > 0 ? "\nThis time, ask about this: " + focus + "\n" : "")}
+Reply as JSON only: {{""question"": ""..."", ""enough"": true or false}}. Set enough to true only when a reader would know who was there, where it happened, what happened, how it ended and why it matters to him.
 
 " + StoryBlock(i);
-            var r = Call(s, s.Model, prompt, true);
+            var r = Smart(s, prompt, true);
             if (!r.Ok) return r;
             var d = Json(r.Text);
             var q = Str(d, "question");
             if (q.Length == 0) return new Reply { Problem = "The editor's question came back garbled. Click Ask me more to try again." };
-            return new Reply { Ok = true, Text = q, Raw = new Dictionary<string, object> { ["enough"] = Bool(d, "enough") } };
+            return new Reply { Ok = true, Text = q, FellBack = r.FellBack, Raw = new Dictionary<string, object> { ["enough"] = Bool(d, "enough") } };
         }
 
         // ---------------------------------------------------------------- title and message
@@ -300,7 +352,7 @@ Also say whether the story is mostly about a friend or another person (friend_st
 Reply as JSON only: {""titles"": [""..."", ""..."", ""...""], ""messages"": [""..."", ""..."", ""...""], ""friend_story"": true or false, ""names"": [""...""]}
 
 " + StoryBlock(i);
-            var r = Call(s, s.Model, prompt, true);
+            var r = Smart(s, prompt, true);
             if (!r.Ok) return r;
             var d = Json(r.Text);
             var titles = List(d, "titles").Select(t => t.Trim('"')).Take(3).ToList();
@@ -310,7 +362,7 @@ Reply as JSON only: {""titles"": [""..."", ""..."", ""...""], ""messages"": ["".
             i.FriendStory = Bool(d, "friend_story");
             var known = new HashSet<string>(Names.List().Select(n => n.Replace('\u2019', '\'')), StringComparer.OrdinalIgnoreCase);
             i.NamesFound = List(d, "names").Select(n => n.Replace('\u2019', '\'')).Where(n => n.Length > 1 && !known.Contains(n) && (i.Story + " " + string.Join(" ", i.Chat.Select(c => c.Answer))).IndexOf(n, StringComparison.OrdinalIgnoreCase) >= 0).Distinct().Take(12).ToList();
-            return new Reply { Ok = true };
+            return new Reply { Ok = true, FellBack = r.FellBack };
         }
 
         // ---------------------------------------------------------------- facts (Google Search)
@@ -378,7 +430,7 @@ Your job now: build an outline for the column from his story, his answers, the m
 Reply as JSON only: {""outline"": [{""kind"": ""opening"" or ""point"" or ""closing"", ""text"": ""..."", ""ties"": ""..."", ""fits"": true or false}]}
 
 " + StoryBlock(i, withFacts: true);
-            var r = Call(s, s.Model, prompt, true);
+            var r = Smart(s, prompt, true);
             if (!r.Ok) return r;
             var d = Json(r.Text);
             var items = d != null && d.TryGetValue("outline", out var o) && o is object[] arr ? arr.OfType<Dictionary<string, object>>().ToList() : new List<Dictionary<string, object>>();
@@ -390,7 +442,7 @@ Reply as JSON only: {""outline"": [{""kind"": ""opening"" or ""point"" or ""clos
             }).Where(p => p.Text.Length > 0).Take(9).ToList();
             if (points.Count == 0) return new Reply { Problem = "The editor's outline came back garbled. Click Make my outline to try again." };
             i.Outline = points;
-            return new Reply { Ok = true };
+            return new Reply { Ok = true, FellBack = r.FellBack };
         }
 
         public static string OutlineText(Idea i)
@@ -424,11 +476,11 @@ Your job now: write a rough first draft of the column for him to rewrite, follow
 ----- OUTLINE -----
 {OutlineText(i)}
 " + StoryBlock(i, withFacts: true).Replace("----- TITLE -----\n" + i.Title, "----- TITLE -----\n" + title);
-            var r = Call(s, s.Model, prompt, false);
+            var r = Smart(s, prompt, false);
             if (!r.Ok) return r;
             var text = Gemini.Repair(r.Text);
             if (text.Trim().Length < 40) return new Reply { Problem = "The rough draft came back empty. Try again." };
-            return new Reply { Ok = true, Text = text };
+            return new Reply { Ok = true, Text = text, FellBack = r.FellBack };
         }
 
         // Gaps the rough draft left for him, like [what did he say?].
