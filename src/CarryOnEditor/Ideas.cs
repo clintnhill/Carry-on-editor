@@ -110,7 +110,13 @@ namespace CarryOnEditor
 
         static Idea Read(string path)
         {
-            var i = Js.Deserialize<Idea>(App.ReadText(path).TrimStart('\uFEFF'));
+            return Fix(Js.Deserialize<Idea>(App.ReadText(path).TrimStart('\uFEFF')));
+        }
+
+        static Idea Clone(Idea i) => Fix(Js.Deserialize<Idea>(Js.Serialize(i)));
+
+        static Idea Fix(Idea i)
+        {
             foreach (var p in typeof(Idea).GetProperties().Where(p => p.CanWrite && p.PropertyType == typeof(string)))
                 if (p.GetValue(i) == null) p.SetValue(i, "");
             if (i.Chat == null) i.Chat = new List<ChatTurn>();
@@ -122,6 +128,53 @@ namespace CarryOnEditor
             return i;
         }
 
+        // In the window, ideas are kept in memory and saved in the background (see DiskQueue).
+        static readonly object gate = new object();
+        static Dictionary<string, Idea> cache;
+        static string cacheDir;
+
+        static Dictionary<string, Idea> LoadFolder()
+        {
+            var d = new Dictionary<string, Idea>(StringComparer.Ordinal);
+            if (Store.DataDir == null) return d;
+            if (Directory.Exists(Dir))
+                foreach (var f in Directory.GetFiles(Dir, "*.json"))
+                {
+                    try { var i = Read(f); if (!string.IsNullOrEmpty(i.Id)) d[i.Id] = i; } catch (Exception ex) { App.Log("Skipped unreadable idea " + f + ": " + ex.Message); }
+                }
+            foreach (var (path, json, delete) in DiskQueue.PendingIn(Dir))
+            {
+                var id = Path.GetFileNameWithoutExtension(path);
+                if (delete) { d.Remove(id); continue; }
+                try { var i = Js.Deserialize<Idea>(json); if (i != null) d[id] = Fix(i); } catch { }
+            }
+            return d;
+        }
+
+        static void EnsureLoaded()
+        {
+            if (cache != null && cacheDir == Store.DataDir) return;
+            var d = LoadFolder();
+            lock (gate) { cache = d; cacheDir = Store.DataDir; }
+        }
+
+        public static void Refresh()
+        {
+            if (!DiskQueue.Behind || Store.DataDir == null) return;
+            if (cache == null || cacheDir != Store.DataDir) { EnsureLoaded(); return; }
+            var started = DateTimeOffset.Now;
+            var disk = LoadFolder();
+            lock (gate)
+            {
+                var next = new Dictionary<string, Idea>(StringComparer.Ordinal);
+                foreach (var kv in disk)
+                    next[kv.Key] = cache.TryGetValue(kv.Key, out var mine) && string.CompareOrdinal(mine.Modified, kv.Value.Modified) > 0 ? mine : kv.Value;
+                foreach (var kv in cache)
+                    if (!next.ContainsKey(kv.Key) && (App.ParseTime(kv.Value.Modified) ?? DateTimeOffset.MinValue) > started.AddMinutes(-2)) next[kv.Key] = kv.Value;
+                cache = next;
+            }
+        }
+
         public static Idea Create(string publishBy)
         {
             var i = new Idea { Id = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6), Created = App.NowText(), PublishBy = publishBy ?? "" };
@@ -131,31 +184,76 @@ namespace CarryOnEditor
 
         public static void Save(Idea i)
         {
-            Directory.CreateDirectory(Dir);
             i.Modified = App.NowText();
-            App.WriteTextAtomic(PathOf(i.Id), Js.Serialize(i));
+            var json = Js.Serialize(i);
+            if (DiskQueue.Behind)
+            {
+                EnsureLoaded();
+                lock (gate) cache[i.Id] = Clone(i);
+                DiskQueue.Write(PathOf(i.Id), json);
+                return;
+            }
+            Directory.CreateDirectory(Dir);
+            App.WriteTextAtomic(PathOf(i.Id), json);
         }
 
-        public static Idea Get(string id) => id != null && File.Exists(PathOf(id)) ? Read(PathOf(id)) : null;
+        public static Idea Get(string id)
+        {
+            if (id == null || Store.DataDir == null) return null;
+            if (!DiskQueue.Behind) return File.Exists(PathOf(id)) ? Read(PathOf(id)) : null;
+            EnsureLoaded();
+            lock (gate) return cache.TryGetValue(id, out var i) ? Clone(i) : null;
+        }
+
+        // Soonest publish date first, then ideas with no date, newest first.
+        static List<Idea> Sorted(IEnumerable<Idea> ideas) => ideas.OrderBy(i => i.Due ?? DateTime.MaxValue).ThenByDescending(i => i.Created, StringComparer.Ordinal).ToList();
 
         public static List<Idea> All()
         {
+            if (Store.DataDir == null) return new List<Idea>();
+            if (DiskQueue.Behind)
+            {
+                EnsureLoaded();
+                lock (gate) return Sorted(cache.Values.Select(Clone));
+            }
             var list = new List<Idea>();
-            if (Store.DataDir == null || !Directory.Exists(Dir)) return list;
+            if (!Directory.Exists(Dir)) return list;
             foreach (var f in Directory.GetFiles(Dir, "*.json"))
             {
                 try { list.Add(Read(f)); } catch (Exception ex) { App.Log("Skipped unreadable idea " + f + ": " + ex.Message); }
             }
-            // Soonest publish date first, then ideas with no date, newest first.
-            return list.OrderBy(i => i.Due ?? DateTime.MaxValue).ThenByDescending(i => i.Created, StringComparer.Ordinal).ToList();
+            return Sorted(list);
+        }
+
+        // Quick read-only looks at the ideas in memory (no copies made). Don't change what they return.
+        public static List<Idea> Peek()
+        {
+            if (!DiskQueue.Behind || Store.DataDir == null) return All();
+            EnsureLoaded();
+            lock (gate) return Sorted(cache.Values);
+        }
+
+        public static Idea PeekOne(string id)
+        {
+            if (!DiskQueue.Behind || id == null || Store.DataDir == null) return Get(id);
+            EnsureLoaded();
+            lock (gate) return cache.TryGetValue(id, out var i) ? i : null;
         }
 
         public static void Delete(string id)
         {
+            var deleted = Path.Combine(Store.DeletedDir, "idea-" + id + ".json");
+            if (DiskQueue.Behind)
+            {
+                EnsureLoaded();
+                lock (gate) cache.Remove(id);
+                DiskQueue.Delete(PathOf(id), deleted);
+                return;
+            }
             var p = PathOf(id);
             if (!File.Exists(p)) return;
             Directory.CreateDirectory(Store.DeletedDir);
-            File.Copy(p, Path.Combine(Store.DeletedDir, "idea-" + id + ".json"), true);
+            File.Copy(p, deleted, true);
             File.Delete(p);
         }
     }

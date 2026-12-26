@@ -97,7 +97,10 @@ namespace CarryOnEditor
             catch { return false; }
         }
 
-        public static bool Online() => Reachable("generativelanguage.googleapis.com");
+        // Checks the internet (up to 4 seconds). Never call this on the window's thread; use SeemsOnline there.
+        public static bool Online() { var on = Reachable("generativelanguage.googleapis.com"); lastOnline = on; return on; }
+        static volatile bool lastOnline = true;
+        public static bool SeemsOnline => lastOnline;
 
         public static int WordCount(string text) => string.IsNullOrWhiteSpace(text) ? 0 : Regex.Split(text.Trim(), @"\s+").Length;
 
@@ -336,6 +339,7 @@ namespace CarryOnEditor
 
         public static void Use(string dataDir)
         {
+            lock (gate) cache = null;
             DataDir = dataDir;
             Directory.CreateDirectory(ArticlesDir);
             Directory.CreateDirectory(SentDir);
@@ -363,6 +367,7 @@ namespace CarryOnEditor
                 }
             }
             if (count > 0) App.Log($"Brought {count} articles over to {DataDir}");
+            lock (gate) cache = null;
             return count;
         }
 
@@ -376,10 +381,20 @@ namespace CarryOnEditor
             return a;
         }
 
+        static string Json(Article a) => new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(a);
+        static Article Clone(Article a)
+        {
+            var c = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<Article>(Json(a));
+            if (c.NamesOk == null) c.NamesOk = new List<string>();
+            return c;
+        }
+
         static void Write(Article a)
         {
             a.Modified = App.NowText();
-            App.WriteTextAtomic(PathOf(a.Id), new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(a));
+            if (!DiskQueue.Behind) { App.WriteTextAtomic(PathOf(a.Id), Json(a)); return; }
+            lock (gate) cache[a.Id] = Clone(a);
+            DiskQueue.Write(PathOf(a.Id), Json(a));
         }
 
         static T Locked<T>(Func<T> body)
@@ -389,6 +404,52 @@ namespace CarryOnEditor
             try { return body(); } finally { App.Unlock(m); }
         }
 
+        // ---- What the app window works from: a copy in memory, refreshed from the folder in the background.
+        static readonly object gate = new object();
+        static Dictionary<string, Article> cache;
+
+        static Dictionary<string, Article> LoadFolder()
+        {
+            var d = new Dictionary<string, Article>(StringComparer.Ordinal);
+            if (Directory.Exists(ArticlesDir))
+                foreach (var f in Directory.GetFiles(ArticlesDir, "*.json"))
+                {
+                    try { var a = Read(f); if (!string.IsNullOrEmpty(a.Id)) d[a.Id] = a; } catch (Exception ex) { App.Log("Skipped unreadable article " + f + ": " + ex.Message); }
+                }
+            foreach (var (path, json, delete) in DiskQueue.PendingIn(ArticlesDir))
+            {
+                var id = Path.GetFileNameWithoutExtension(path);
+                if (delete) { d.Remove(id); continue; }
+                try { var a = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<Article>(json); if (a != null) d[id] = a; } catch { }
+            }
+            return d;
+        }
+
+        static void EnsureLoaded()
+        {
+            if (cache != null) return;
+            var d = LoadFolder();
+            lock (gate) if (cache == null) cache = d;
+        }
+
+        // Reads the folder again (in the background) to pick up changes made outside the window.
+        public static void Refresh()
+        {
+            if (!DiskQueue.Behind) return;
+            if (cache == null) { EnsureLoaded(); return; }
+            var started = DateTimeOffset.Now;
+            var disk = LoadFolder();
+            lock (gate)
+            {
+                var next = new Dictionary<string, Article>(StringComparer.Ordinal);
+                foreach (var kv in disk)
+                    next[kv.Key] = cache.TryGetValue(kv.Key, out var mine) && string.CompareOrdinal(mine.Modified, kv.Value.Modified) > 0 ? mine : kv.Value;
+                foreach (var kv in cache)
+                    if (!next.ContainsKey(kv.Key) && (App.ParseTime(kv.Value.Modified) ?? DateTimeOffset.MinValue) > started.AddMinutes(-2)) next[kv.Key] = kv.Value;
+                cache = next;
+            }
+        }
+
         public static Article Create(string title, string text)
         {
             var a = new Article
@@ -396,25 +457,58 @@ namespace CarryOnEditor
                 Id = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6),
                 Title = title, Text = text, Created = App.NowText()
             };
+            if (DiskQueue.Behind) { EnsureLoaded(); Write(a); return Clone(a); }
             return Locked(() => { Write(a); return a; });
         }
 
-        public static Article Get(string id) => File.Exists(PathOf(id)) ? Read(PathOf(id)) : null;
+        public static Article Get(string id)
+        {
+            if (id == null) return null;
+            if (!DiskQueue.Behind) return File.Exists(PathOf(id)) ? Read(PathOf(id)) : null;
+            EnsureLoaded();
+            lock (gate) return cache.TryGetValue(id, out var a) ? Clone(a) : null;
+        }
 
         public static List<Article> All()
         {
-            var list = new List<Article>();
-            if (!Directory.Exists(ArticlesDir)) return list;
-            foreach (var f in Directory.GetFiles(ArticlesDir, "*.json"))
+            if (!DiskQueue.Behind)
             {
-                try { list.Add(Read(f)); } catch (Exception ex) { App.Log("Skipped unreadable article " + f + ": " + ex.Message); }
+                var list = new List<Article>();
+                if (!Directory.Exists(ArticlesDir)) return list;
+                foreach (var f in Directory.GetFiles(ArticlesDir, "*.json"))
+                {
+                    try { list.Add(Read(f)); } catch (Exception ex) { App.Log("Skipped unreadable article " + f + ": " + ex.Message); }
+                }
+                return list.OrderByDescending(a => a.Created, StringComparer.Ordinal).ToList();
             }
-            return list.OrderByDescending(a => a.Created, StringComparer.Ordinal).ToList();
+            EnsureLoaded();
+            lock (gate) return cache.Values.Select(Clone).OrderByDescending(a => a.Created, StringComparer.Ordinal).ToList();
         }
 
-        // Reads the newest copy, changes it and writes it back, all under the store lock.
+        // A quick read-only look at the articles in memory (no copies made). Don't change what it returns.
+        public static List<Article> Peek()
+        {
+            if (!DiskQueue.Behind) return All();
+            EnsureLoaded();
+            lock (gate) return cache.Values.OrderByDescending(a => a.Created, StringComparer.Ordinal).ToList();
+        }
+
+        // Changes an article. In the window it changes the copy in memory at once and saves in the background;
+        // elsewhere it reads the newest copy from the folder, changes it and writes it back under the lock.
         public static Article Update(string id, Action<Article> change)
         {
+            if (DiskQueue.Behind)
+            {
+                EnsureLoaded();
+                lock (gate)
+                {
+                    if (!cache.TryGetValue(id, out var cur)) return null;
+                    var a = Clone(cur);
+                    change(a);
+                    Write(a);
+                    return Clone(a);
+                }
+            }
             return Locked(() =>
             {
                 var p = PathOf(id);
@@ -428,6 +522,13 @@ namespace CarryOnEditor
 
         public static void Delete(string id)
         {
+            if (DiskQueue.Behind)
+            {
+                EnsureLoaded();
+                lock (gate) cache.Remove(id);
+                DiskQueue.Delete(PathOf(id), Path.Combine(DeletedDir, id + ".json"));
+                return;
+            }
             Locked(() =>
             {
                 var p = PathOf(id);

@@ -41,6 +41,7 @@ namespace CarryOnEditor
             }
             try
             {
+                DiskQueue.StartBehind();   // saves never wait on Google Drive or the network
                 var s = Settings.Load();
                 if (!ChooseFolder(s)) return 0;
                 Application.Run(new MainForm(s, files));
@@ -110,6 +111,7 @@ namespace CarryOnEditor
             for (int i = 0; i < 20 && !Directory.Exists(s.DataFolder); i++) Thread.Sleep(3000);
             if (!Directory.Exists(s.DataFolder)) return 0;
             Store.Use(s.DataFolder);
+            try { DiskQueue.FinishLeftovers(); } catch (Exception ex) { App.Log("Leftover saves: " + ex.Message); }
             try { Reminders.Show(Reminders.Due()); } catch (Exception ex) { App.Log("Reminder check failed: " + ex.Message); }
             var until = DateTime.Now.AddHours(3);
             while (DateTime.Now < until)

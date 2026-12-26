@@ -36,7 +36,7 @@ namespace CarryOnEditor
         readonly FlowLayoutPanel actions = new FlowLayoutPanel();
         Button sendBtn, publishBtn, takeBackBtn, wordBtn, copyBtn;
         readonly StatusStrip bar = new StatusStrip();
-        readonly ToolStripStatusLabel barMsg = new ToolStripStatusLabel(), barWords = new ToolStripStatusLabel(), barOnline = new ToolStripStatusLabel();
+        readonly ToolStripStatusLabel barMsg = new ToolStripStatusLabel(), barWords = new ToolStripStatusLabel(), barOnline = new ToolStripStatusLabel(), barSync = new ToolStripStatusLabel();
         readonly Timer tick = new Timer { Interval = 15000 };
         readonly Timer saveSoon = new Timer { Interval = 1500 };
         readonly Panel main = new Panel();
@@ -68,7 +68,12 @@ namespace CarryOnEditor
             DragEnter += (o, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
             DragDrop += (o, e) => AddFiles((string[])e.Data.GetData(DataFormats.FileDrop));
             Shown += (o, e) => OnFirstShow();
-            FormClosing += (o, e) => { SaveCurrent(); try { if (tray != null) { tray.Visible = false; tray.Dispose(); } } catch { } };
+            FormClosing += (o, e) =>
+            {
+                SaveCurrent();
+                try { if (tray != null) { tray.Visible = false; tray.Dispose(); } } catch { }
+                if (!DiskQueue.Flush(8000)) App.Log($"{DiskQueue.Count} saves still on their way to the folder; they finish next time.");
+            };
             FormClosed += (o, e) => { try { Updater.InstallPending(Settings.Load()); } catch { } };
         }
 
@@ -202,7 +207,8 @@ namespace CarryOnEditor
 
             bar.Font = new Font("Segoe UI", 14f); bar.SizingGrip = false;
             barMsg.Spring = true; barMsg.TextAlign = ContentAlignment.MiddleLeft;
-            bar.Items.AddRange(new ToolStripItem[] { barMsg, barWords, barOnline });
+            barSync.Padding = new Padding(0, 0, 24, 0);
+            bar.Items.AddRange(new ToolStripItem[] { barMsg, barSync, barWords, barOnline });
 
             ideaView.GetSettings = () => settings;
             ideaView.Changed = i => ReloadIdeas();
@@ -297,14 +303,37 @@ namespace CarryOnEditor
             Reload();
             if (ticks % 2 == 0) KickWorker();
             if (ticks % 4 == 0) Task.Run(() => { var on = App.Online(); try { BeginInvoke((Action)(() => SetOnline(on))); } catch { } });
+            if (ticks % 2 == 1 && !refreshing)
+            {
+                refreshing = true;
+                Task.Run(() => { try { Store.Refresh(); IdeaStore.Refresh(); } catch (Exception ex) { App.Log("Refresh: " + ex.Message); } finally { refreshing = false; } });
+            }
+            ShowSaveState();
             if (ticks % 240 == 0) Task.Run(() => { Updater.Check(Settings.Load()); try { BeginInvoke((Action)ShowUpdateNote); } catch { } });
             if (ticks % 240 == 120) CheckReminders();
+        }
+
+        volatile bool refreshing;
+        bool toldWaiting;
+
+        // When Google Drive (or the network) is slow, saves wait on this laptop; say so, and say when they've landed.
+        void ShowSaveState()
+        {
+            var waiting = DiskQueue.Waiting;
+            if (waiting > TimeSpan.FromSeconds(20))
+            {
+                barSync.Text = "Saved on this laptop. Copying to your folder when the connection allows.";
+                barSync.ForeColor = Color.FromArgb(180, 83, 9);
+                toldWaiting = true;
+            }
+            else if (DiskQueue.Count == 0 && toldWaiting) { barSync.Text = "All saved to your folder."; barSync.ForeColor = Look.Publish; toldWaiting = false; }
+            else if (DiskQueue.Count == 0 && barSync.Text.StartsWith("All saved") && ticks % 8 == 0) barSync.Text = "";
         }
 
         void KickWorker()
         {
             if (workerBusy) return;
-            if (!Store.All().Any(a => a.Status == "Queued")) return;
+            if (!Store.Peek().Any(a => a.Status == "Queued")) return;
             workerBusy = true;
             Task.Run(() =>
             {
@@ -317,7 +346,7 @@ namespace CarryOnEditor
 
         void Reload()
         {
-            var all = Store.All();
+            var all = Store.Peek();
             var now = all.ToDictionary(a => a.Id, a => a.Status + "|" + a.Title + "|" + a.Modified);
             bool same = now.Count == lastStatus.Count && now.All(kv => lastStatus.TryGetValue(kv.Key, out var v) && v == kv.Value);
             if (same && list.Items.Count == all.Count) return;
@@ -506,8 +535,21 @@ namespace CarryOnEditor
             Reload(); Show(Current());
         }
 
-        void PublishCurrent()
+        bool publishing;
+
+        // Runs work on its own thread (Outlook needs STA) so a slow connection never freezes the window.
+        static Task<T> OffWindow<T>(Func<T> work)
         {
+            var tcs = new TaskCompletionSource<T>();
+            var t = new System.Threading.Thread(() => { try { tcs.SetResult(work()); } catch (Exception ex) { tcs.SetException(ex); } }) { IsBackground = true };
+            t.SetApartmentState(System.Threading.ApartmentState.STA);
+            t.Start();
+            return tcs.Task;
+        }
+
+        async void PublishCurrent()
+        {
+            if (publishing) return;
             SaveCurrent();
             var a = Current(); if (a == null) return;
             if (string.IsNullOrWhiteSpace(settings.PublisherEmail)) { Dialogs.Info(this, "Add your publisher's email address in Settings first."); OpenSettings(); return; }
@@ -517,15 +559,19 @@ namespace CarryOnEditor
             if (!Dialogs.Ask(this, $"Publish \"{a.Title}\" {how}?\r\n\r\nThis emails it to your publisher, {settings.PublisherEmail}, as a Word file.", "Publish", "Not yet")) return;
             try
             {
-                Cursor = Cursors.WaitCursor;
-                var r = Publisher.Publish(a, settings, ReviewEmail);
-                Cursor = Cursors.Default;
+                publishing = true; publishBtn.Enabled = false; Cursor = Cursors.AppStarting;
+                barMsg.Text = $"Sending \"{a.Title}\" to your publisher...";
+                var s = settings;
+                Func<string, string, string, string, (bool, string, string)> review = (to, subj, body, att) =>
+                    ((bool, string, string))Invoke(new Func<(bool, string, string)>(() => ReviewEmail(to, subj, body, att)));
+                var r = await OffWindow(() => Publisher.Publish(a, s, review));
+                Cursor = Cursors.Default; publishing = false; publishBtn.Enabled = true;
                 if (!r.Done) { barMsg.Text = r.Message; return; }
                 Store.Update(a.Id, x => { x.Status = "Published"; x.PublishedAt = App.NowText(); x.PublishedFile = r.File; if (a.Status != "Edited") x.EditedText = ""; });
                 Reload(); Show(Current());
                 Dialogs.Info(this, r.Message);
             }
-            catch (Exception ex) { Cursor = Cursors.Default; App.Log("Publish failed: " + ex); Dialogs.Info(this, "It didn't publish. " + ex.Message); }
+            catch (Exception ex) { Cursor = Cursors.Default; publishing = false; publishBtn.Enabled = true; barMsg.Text = ""; App.Log("Publish failed: " + ex); Dialogs.Info(this, "It didn't publish. " + ex.Message); }
         }
 
         (bool, string, string) ReviewEmail(string to, string subject, string body, string attachment)
@@ -626,7 +672,7 @@ namespace CarryOnEditor
 
         void StyleTabs()
         {
-            int ideas = IdeaStore.All().Count(i => string.IsNullOrEmpty(i.ArticleId)), articles = list.Items.Count;
+            int ideas = IdeaStore.Peek().Count(i => string.IsNullOrEmpty(i.ArticleId)), articles = list.Items.Count;
             tabIdeas.Text = $"Ideas ({ideas})"; tabArticles.Text = $"Articles ({articles})";
             foreach (var (b, on) in new[] { (tabIdeas, mode == "ideas"), (tabArticles, mode != "ideas") })
             {
@@ -640,7 +686,7 @@ namespace CarryOnEditor
 
         void ReloadIdeas()
         {
-            var all = IdeaStore.All();
+            var all = IdeaStore.Peek();
             var key = string.Join("|", all.Select(i => i.Id + i.Modified));
             StyleTabs();
             if (key == ideasKey && ideaList.Items.Count == all.Count) { ideaList.Invalidate(); return; }
@@ -670,7 +716,7 @@ namespace CarryOnEditor
             var g = e.Graphics;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using (var bg = new SolidBrush(Look.Side)) g.FillRectangle(bg, e.Bounds);
-            var idea = IdeaStore.Get((string)e.Item.Tag);
+            var idea = IdeaStore.PeekOne((string)e.Item.Tag);
             if (idea == null) return;
             var r = new RectangleF(e.Bounds.X + 2, e.Bounds.Y + 3, e.Bounds.Width - 6, e.Bounds.Height - 6);
             bool sel = e.Item.Selected;

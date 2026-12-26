@@ -320,7 +320,7 @@ namespace CarryOnEditor
         {
             if (idea.Chat.Any(c => c.Waiting)) return;
             if (idea.Chat.Count > 0 && (idea.Enough || idea.AnsweredThisRound >= 5)) return;
-            if (!App.Online()) { Notice("The questions start once the laptop is online. Your story is saved."); return; }
+            if (!App.SeemsOnline) { Notice("The questions start once the laptop is online. Your story is saved."); return; }
             FetchQuestion("");
         }
 
@@ -362,7 +362,7 @@ namespace CarryOnEditor
             if (busy) return;
             if (idea.Chat.Any(c => c.Waiting)) { Notice("Answer the question at the bottom first, or skip it."); return; }
             idea.RoundStart = idea.Chat.Count; idea.Enough = false; Save();
-            if (!App.Online()) { Notice("The questions start once the laptop is online."); return; }
+            if (!App.SeemsOnline) { Notice("The questions start once the laptop is online."); return; }
             FetchQuestion("");
         }
 
@@ -373,7 +373,7 @@ namespace CarryOnEditor
             var changed = TextPrompt.Ask(FindForm(), "Change your answer", c.Question, c.Answer);
             if (changed == null || changed.Trim() == c.Answer.Trim()) return;
             c.Answer = changed.Trim(); Save(); DrawChat();
-            if (!idea.Chat.Any(x => x.Waiting) && App.Online())
+            if (!idea.Chat.Any(x => x.Waiting) && App.SeemsOnline)
                 FetchQuestion($"He just changed his answer to \"{c.Question}\". If it helps, ask one follow-up about what changed; otherwise ask about a detail he hasn't given yet.");
         }
 
@@ -395,7 +395,7 @@ namespace CarryOnEditor
             body.Controls.Add(scroll); body.Controls.Add(row);
             if (idea.TitleOptions.Count == 0)
             {
-                if (!App.Online()) { Notice("The editor suggests a title and a message once the laptop is online."); return; }
+                if (!App.SeemsOnline) { Notice("The editor suggests a title and a message once the laptop is online."); return; }
                 SuggestTitles();
                 return;
             }
@@ -495,7 +495,7 @@ namespace CarryOnEditor
 
         void MakeOutline()
         {
-            if (!App.Online()) { Notice("The editor makes the outline once the laptop is online."); return; }
+            if (!App.SeemsOnline) { Notice("The editor makes the outline once the laptop is online."); return; }
             Ask("The editor is putting your outline together...", s => Planner.MakeOutline(s, idea), r =>
             {
                 if (r.Ok) { Save(); ShowStep(3); }
@@ -634,7 +634,7 @@ namespace CarryOnEditor
 
         void AskAbout(OutlinePoint p)
         {
-            if (!App.Online()) { Notice("The editor asks questions once the laptop is online."); return; }
+            if (!App.SeemsOnline) { Notice("The editor asks questions once the laptop is online."); return; }
             if (idea.Chat.Any(c => c.Waiting)) { ShowStep(1); return; }
             idea.RoundStart = idea.Chat.Count; idea.Enough = false; Save();
             ShowStep(1);
@@ -662,7 +662,7 @@ namespace CarryOnEditor
 
         void LookUpFacts()
         {
-            if (!App.Online()) { Notice("Looking up facts needs the internet."); return; }
+            if (!App.SeemsOnline) { Notice("Looking up facts needs the internet."); return; }
             Ask("The editor is looking up facts with Google Search...", s => Planner.LookUpFacts(s, idea), r =>
             {
                 if (r.Ok) { Save(); ShowStep(3); }
@@ -675,7 +675,7 @@ namespace CarryOnEditor
             if (draftBox != null) { var t = App.Unix(draftBox.Text).Trim(); if (t != idea.RoughDraft) { idea.RoughDraft = t; Save(); } }
             if (idea.Outline.Count == 0) { Notice("Make the outline first."); return; }
             if (idea.RoughDraft.Length > 0 && !Dialogs.Ask(FindForm(), "Write a new rough draft? It replaces the one below, including any changes you made to it.", "Write a new one", "Keep mine")) return;
-            if (!App.Online()) { Notice("The editor writes the rough draft once the laptop is online."); return; }
+            if (!App.SeemsOnline) { Notice("The editor writes the rough draft once the laptop is online."); return; }
             Ask("The editor is writing a rough draft from your story and answers...", s => Planner.RoughDraft(s, idea), r =>
             {
                 if (r.Ok) { idea.RoughDraft = App.Unix(Spacing.Tidy(r.Text)); Save(); ShowStep(3); Say?.Invoke("The rough draft is ready. Make it yours before you publish."); }
