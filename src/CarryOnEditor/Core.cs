@@ -177,6 +177,7 @@ namespace CarryOnEditor
         public string HelpContact { get; set; } = "";
         public string DataFolder { get; set; } = "";         // the folder that holds Articles, Sent copies and Deleted
         public bool ShowChangeNote { get; set; } = true;
+        public string LastTab { get; set; } = "articles";
         public bool InstructionsCustom { get; set; } = false;
         public string PublishMethod { get; set; } = "email";
         public string UpdateRepo { get; set; } = "clintnhill/Carry-on-editor";
@@ -274,6 +275,10 @@ namespace CarryOnEditor
         public string EditSummary { get; set; } = "";
         public string NameWarning { get; set; } = "";
         public string NameSource { get; set; } = "";       // the text the editor got last time, to compare names against
+        public string IdeaId { get; set; } = "";           // the idea it came from, if any
+        public string PublishBy { get; set; } = "";        // yyyy-MM-dd
+        public string Message { get; set; } = "";          // the takeaway he picked for readers
+        public string RemindedFor { get; set; } = "";      // the due date a reminder was shown for
         public List<string> NamesOk { get; set; } = new List<string>();   // flagged names the writer said are fine
         public string Status { get; set; } = "Draft";
         public string Created { get; set; } = "";

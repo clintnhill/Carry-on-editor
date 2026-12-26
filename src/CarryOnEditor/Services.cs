@@ -223,7 +223,7 @@ namespace CarryOnEditor
 
     public static class Gemini
     {
-        const string Base = "https://generativelanguage.googleapis.com/v1beta/models";
+        internal const string Base = "https://generativelanguage.googleapis.com/v1beta/models";
         const string Marker = "NOTES FOR THE WRITER";
 
         public static string Instructions(Settings s)
@@ -232,7 +232,7 @@ namespace CarryOnEditor
             return custom.Length > 0 ? custom : App.DefaultInstructions();
         }
 
-        public static string BuildRequest(Settings s, string title, string text)
+        public static string BuildRequest(Settings s, string title, string text, string message = "")
         {
             var names = Names.List();
             var namesBlock = names.Count > 0 ? string.Join("\n", names.Select(n => "  " + n)) : "  (none listed yet)";
@@ -240,10 +240,12 @@ namespace CarryOnEditor
             if (voice.Length == 0) voice = App.ReadText(App.VoiceDefaultPath).Trim();
             var ins = Instructions(s).Replace("{Names}", namesBlock).Replace("{VoiceGuide}", voice).Replace("{Title}", title).Replace("{Writer}", s.WriterName);
             ins = Regex.Replace(App.Unix(ins), @"\n{3,}", "\n\n");
+            if (!string.IsNullOrWhiteSpace(message))
+                ins += "\n\nThe writer's overall message for this article: \"" + message.Trim() + "\". Don't rewrite anything to make it fit. In your notes for the writer, add one line saying whether the article lands that message.";
             return ins + "\n\n----- ARTICLE -----\n\n" + App.Unix(Spacing.Tidy(text)).Trim();
         }
 
-        static (int status, string body, string error) Post(string url, string key, string json)
+        internal static (int status, string body, string error) Post(string url, string key, string json)
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             var req = (HttpWebRequest)WebRequest.Create(url);
@@ -264,12 +266,12 @@ namespace CarryOnEditor
             }
         }
 
-        public static EditResult Edit(Settings s, string title, string text)
+        public static EditResult Edit(Settings s, string title, string text, string message = "")
         {
             if (!s.IsSetUp) return EditResult.Fail("There's no Gemini key set up yet. Open Settings to add it." + s.HelpLine);
             var payload = new Dictionary<string, object>
             {
-                ["contents"] = new object[] { new Dictionary<string, object> { ["role"] = "user", ["parts"] = new object[] { new Dictionary<string, object> { ["text"] = BuildRequest(s, title, text) } } } }
+                ["contents"] = new object[] { new Dictionary<string, object> { ["role"] = "user", ["parts"] = new object[] { new Dictionary<string, object> { ["text"] = BuildRequest(s, title, text, message) } } } }
             };
             var json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(payload);
             var (status, body, error) = Post($"{Base}/{s.Model}:generateContent", s.Key, json);
@@ -321,7 +323,7 @@ namespace CarryOnEditor
             return new EditResult { Ok = true, Edited = Repair(article), Note = note };
         }
 
-        static string Truncate(string s, int n) => s == null ? "" : (s.Length <= n ? s : s.Substring(0, n));
+        internal static string Truncate(string s, int n) => s == null ? "" : (s.Length <= n ? s : s.Substring(0, n));
 
         public static (string article, string note) Split(string answer)
         {
@@ -581,7 +583,7 @@ namespace CarryOnEditor
                     if (i > 0) Thread.Sleep(8000);   // stay inside Google's free per-minute limit
                     var a = queued[i];
                     var sent = a.Text;
-                    var r = Gemini.Edit(s, a.Title, sent);
+                    var r = Gemini.Edit(s, a.Title, sent, a.Message);
                     if (r.Ok)
                     {
                         var changedNames = Names.Changed(sent, r.Edited);

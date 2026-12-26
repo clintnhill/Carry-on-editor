@@ -62,7 +62,7 @@ namespace CarryOnEditor
             {
                 int y = Say(p, "Your name, as it goes at the end of your emails:", 0);
                 name = Box(p, y, s.SenderName); y += 80;
-                y = Say(p, "Your newspaper, as it reads in a sentence (like: the Chattahoochee Ledger):", y);
+                y = Say(p, "Your newspaper, as it reads in a sentence (like: the County Herald):", y);
                 paper = Box(p, y, s.Paper);
             });
             Page(body, "Your publisher", p =>

@@ -41,6 +41,14 @@ namespace CarryOnEditor
         readonly Timer saveSoon = new Timer { Interval = 1500 };
         readonly Panel main = new Panel();
         readonly RoundPanel editorFrame = new RoundPanel();
+        readonly IdeaView ideaView = new IdeaView();
+        readonly ListView ideaList = new ListView();
+        RoundButton tabIdeas, tabArticles;
+        Button newBtn, addBtn;
+        Label sideHeading;
+        readonly LinkLabel planLink = new LinkLabel();
+        NotifyIcon tray;
+        string mode = "articles";
 
         string currentId;
         bool loading, dirty, showingOriginal, workerBusy;
@@ -60,7 +68,7 @@ namespace CarryOnEditor
             DragEnter += (o, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
             DragDrop += (o, e) => AddFiles((string[])e.Data.GetData(DataFormats.FileDrop));
             Shown += (o, e) => OnFirstShow();
-            FormClosing += (o, e) => SaveCurrent();
+            FormClosing += (o, e) => { SaveCurrent(); try { if (tray != null) { tray.Visible = false; tray.Dispose(); } } catch { } };
             FormClosed += (o, e) => { try { Updater.InstallPending(Settings.Load()); } catch { } };
         }
 
@@ -77,9 +85,28 @@ namespace CarryOnEditor
         {
             // Sidebar
             var side = new Panel { Dock = DockStyle.Left, Width = 470, BackColor = Look.Side, Padding = new Padding(22, 22, 22, 18) };
-            var newBtn = Look.MakeButton("+  New article", "primary", 426); newBtn.Dock = DockStyle.Top; newBtn.Height = 64;
-            newBtn.Click += (o, e) => NewArticle();
-            var heading = new Label { Text = "YOUR ARTICLES", Dock = DockStyle.Top, Height = 58, Font = new Font("Segoe UI Semibold", 13f), ForeColor = Look.Muted, TextAlign = ContentAlignment.BottomLeft, Padding = new Padding(0, 0, 0, 8) };
+            newBtn = Look.MakeButton("+  New article", "primary", 426); newBtn.Dock = DockStyle.Top; newBtn.Height = 64;
+            newBtn.Click += (o, e) => { if (mode == "ideas") NewIdea(); else NewArticle(); };
+            var heading = sideHeading = new Label { Text = "YOUR ARTICLES", Dock = DockStyle.Top, Height = 58, Font = new Font("Segoe UI Semibold", 13f), ForeColor = Look.Muted, TextAlign = ContentAlignment.BottomLeft, Padding = new Padding(0, 0, 0, 8) };
+            // Ideas | Articles
+            var tabBar = new Panel { Dock = DockStyle.Top, Height = 84, BackColor = Look.Side, Padding = new Padding(0, 0, 0, 16) };
+            var tabTrack = new RoundPanel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(229, 231, 235), Radius = 16, Padding = new Padding(4) };
+            tabIdeas = new RoundButton { Text = "Ideas", Font = Look.Button, Dock = DockStyle.Left, Width = 209, Radius = 13, Cursor = Cursors.Hand };
+            tabArticles = new RoundButton { Text = "Articles", Font = Look.Button, Dock = DockStyle.Fill, Radius = 13, Cursor = Cursors.Hand };
+            tabIdeas.Click += (o, e) => SetMode("ideas"); tabArticles.Click += (o, e) => SetMode("articles");
+            tabTrack.Controls.Add(tabArticles); tabTrack.Controls.Add(tabIdeas);
+            tabTrack.Resize += (o, e) => tabIdeas.Width = (tabTrack.ClientSize.Width - 8) / 2;
+            tabBar.Controls.Add(tabTrack);
+            ideaList.Dock = DockStyle.Fill; ideaList.View = View.Details; ideaList.HeaderStyle = ColumnHeaderStyle.None; ideaList.FullRowSelect = true; ideaList.MultiSelect = false;
+            ideaList.BorderStyle = BorderStyle.None; ideaList.BackColor = Look.Side; ideaList.Font = new Font("Segoe UI", 16f); ideaList.HideSelection = false; ideaList.Visible = false;
+            ideaList.SmallImageList = new ImageList { ImageSize = new Size(1, 92) };
+            ideaList.Columns.Add("Idea", 400);
+            ideaList.OwnerDraw = true;
+            ideaList.DrawColumnHeader += (o, e) => e.DrawDefault = true;
+            ideaList.DrawItem += (o, e) => { };
+            ideaList.DrawSubItem += DrawIdeaRow;
+            ideaList.Resize += (o, e) => { if (ideaList.Columns.Count > 0) ideaList.Columns[0].Width = ideaList.ClientSize.Width - 4; };
+            ideaList.SelectedIndexChanged += (o, e) => { if (ideaList.SelectedItems.Count == 1) OpenIdea((string)ideaList.SelectedItems[0].Tag); };
             list.Dock = DockStyle.Fill; list.View = View.Details; list.HeaderStyle = ColumnHeaderStyle.None; list.FullRowSelect = true; list.MultiSelect = false;
             list.BorderStyle = BorderStyle.None; list.BackColor = Look.Side; list.Font = new Font("Segoe UI", 16f); list.SmallImageList = Icons.Make(); list.ShowItemToolTips = true; list.HideSelection = false;
             list.Columns.Add("Article", 400);
@@ -92,12 +119,12 @@ namespace CarryOnEditor
             list.SelectedIndexChanged += (o, e) => { if (list.SelectedItems.Count == 1) Open((string)list.SelectedItems[0].Tag); };
             list.Resize += (o, e) => { if (list.Columns.Count > 0) list.Columns[0].Width = list.ClientSize.Width - 4; };
             var sideButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 140, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, Padding = new Padding(0, 10, 0, 0) };
-            var addBtn = Look.MakeButton("Add a Word file", "", 200); addBtn.Click += (o, e) => PickFiles();
-            var delBtn = Look.MakeButton("Delete", "", 120); delBtn.Click += (o, e) => DeleteCurrent();
+            addBtn = Look.MakeButton("Add a Word file", "", 200); addBtn.Click += (o, e) => PickFiles();
+            var delBtn = Look.MakeButton("Delete", "", 120); delBtn.Click += (o, e) => { if (mode == "ideas") DeleteIdea(); else DeleteCurrent(); };
             sideButtons.Controls.AddRange(new Control[] { addBtn, delBtn });
             sideButtons.Height = 84;
             foreach (Control c in sideButtons.Controls) c.Margin = new Padding(0, 0, 12, 10);
-            side.Controls.Add(list); side.Controls.Add(heading); side.Controls.Add(newBtn); side.Controls.Add(sideButtons);
+            side.Controls.Add(list); side.Controls.Add(ideaList); side.Controls.Add(heading); side.Controls.Add(newBtn); side.Controls.Add(tabBar); side.Controls.Add(sideButtons);
 
             // Main area
             main.Dock = DockStyle.Fill; main.Padding = new Padding(34, 22, 34, 16); main.BackColor = Color.White;
@@ -109,7 +136,9 @@ namespace CarryOnEditor
             statusLine.Dock = DockStyle.Fill; statusLine.ForeColor = Look.Muted; statusLine.Font = new Font("Segoe UI", 15f); statusLine.TextAlign = ContentAlignment.MiddleLeft;
             showNoteLink.Text = "Show what the editor changed"; showNoteLink.Dock = DockStyle.Right; showNoteLink.AutoSize = true; showNoteLink.Font = new Font("Segoe UI", 15f); showNoteLink.Padding = new Padding(0, 14, 0, 0); showNoteLink.Visible = false;
             showNoteLink.LinkClicked += (o, e) => { settings.ShowChangeNote = true; settings.Save(); Show(Current()); };
-            statusRow.Controls.Add(statusLine); statusRow.Controls.Add(showNoteLink);
+            planLink.Text = "See my plan"; planLink.Dock = DockStyle.Right; planLink.AutoSize = true; planLink.Font = new Font("Segoe UI", 15f); planLink.Padding = new Padding(18, 14, 0, 0); planLink.Visible = false;
+            planLink.LinkClicked += (o, e) => ShowPlan();
+            statusRow.Controls.Add(statusLine); statusRow.Controls.Add(showNoteLink); statusRow.Controls.Add(planLink);
 
             notePanel.Dock = DockStyle.Top; notePanel.Radius = 16; notePanel.Border = Color.FromArgb(240, 222, 160); notePanel.BackColor = Look.Note; notePanel.Padding = new Padding(22, 14, 22, 16); notePanel.Visible = false;
             var noteHead = new Panel { Dock = DockStyle.Top, Height = 46, BackColor = Look.Note };
@@ -175,7 +204,11 @@ namespace CarryOnEditor
             barMsg.Spring = true; barMsg.TextAlign = ContentAlignment.MiddleLeft;
             bar.Items.AddRange(new ToolStripItem[] { barMsg, barWords, barOnline });
 
-            Controls.Add(main); Controls.Add(side); Controls.Add(bar); Controls.Add(banner);
+            ideaView.GetSettings = () => settings;
+            ideaView.Changed = i => ReloadIdeas();
+            ideaView.Say = t => barMsg.Text = t;
+            ideaView.OpenArticle = id => { SetMode("articles"); currentId = null; Reload(); OpenAndSelect(id); };
+            Controls.Add(ideaView); Controls.Add(main); Controls.Add(side); Controls.Add(bar); Controls.Add(banner);
             var gear = new RoundButton { Text = "\u2699  Settings", Font = new Font("Segoe UI Symbol", 17f), ForeColor = Color.White, BackColor = Color.FromArgb(20, 36, 24), Border = Color.FromArgb(128, 135, 88), Radius = 16, Size = new Size(200, 60), Cursor = Cursors.Hand, Anchor = AnchorStyles.Top | AnchorStyles.Right };
             gear.Location = new Point(banner.Width - gear.Width - 24, 22);
             gear.Region = new Region(Round.Path(new RectangleF(0, 0, gear.Width, gear.Height), 16));
@@ -238,7 +271,10 @@ namespace CarryOnEditor
         {
             Reload();
             if (list.Items.Count > 0) list.Items[0].Selected = true; else ShowEmpty();
+            ReloadIdeas();
+            SetMode(filesToAdd.Length > 0 ? "articles" : settings.LastTab == "ideas" ? "ideas" : "articles");
             AddFiles(filesToAdd);
+            CheckReminders();
             if (!settings.SetupDone) RunWizard();
             barOnline.Text = "Checking the internet...";
             Task.Run(() => { var on = App.Online(); BeginInvoke((Action)(() => SetOnline(on))); Updater.Check(settings); BeginInvoke((Action)ShowUpdateNote); });
@@ -262,6 +298,7 @@ namespace CarryOnEditor
             if (ticks % 2 == 0) KickWorker();
             if (ticks % 4 == 0) Task.Run(() => { var on = App.Online(); try { BeginInvoke((Action)(() => SetOnline(on))); } catch { } });
             if (ticks % 240 == 0) Task.Run(() => { Updater.Check(Settings.Load()); try { BeginInvoke((Action)ShowUpdateNote); } catch { } });
+            if (ticks % 240 == 120) CheckReminders();
         }
 
         void KickWorker()
@@ -298,6 +335,7 @@ namespace CarryOnEditor
                 if (a.Id == currentId) item.Selected = true;
             }
             list.EndUpdate();
+            if (tabIdeas != null) StyleTabs();
             // If the article on screen changed on disk (the editor finished), show the new state.
             var cur = Current();
             if (cur != null && !dirty && lastShownStatus != cur.Status) Show(cur);
@@ -347,6 +385,8 @@ namespace CarryOnEditor
                 case "Problem": statusLine.Text = "The editor couldn't finish: " + a.LastError; break;
                 default: statusLine.Text = a.Rounds > 0 ? "You changed it since the editor's last look. Click Polish It to have the editor look again." : "Saves by itself as you type, with or without the internet."; break;
             }
+            planLink.Visible = a.IdeaId.Length > 0 && IdeaStore.Get(a.IdeaId) != null;
+            if (DateTime.TryParse(a.PublishBy, out var pubBy) && a.Status != "Published") statusLine.Text += "   " + Idea.DueText(pubBy.Date) + ".";
             var noteWanted = edited && a.EditSummary.Length > 0;
             notePanel.Visible = noteWanted && settings.ShowChangeNote;
             showNoteLink.Visible = noteWanted && !settings.ShowChangeNote;
@@ -472,6 +512,7 @@ namespace CarryOnEditor
             var a = Current(); if (a == null) return;
             if (string.IsNullOrWhiteSpace(settings.PublisherEmail)) { Dialogs.Info(this, "Add your publisher's email address in Settings first."); OpenSettings(); return; }
             if (App.Unix(a.PublishText).Trim().Length == 0) { Dialogs.Info(this, "This article is empty."); return; }
+            if (!ChecksBeforePublish(a)) return;
             var how = a.Status == "Edited" ? "with the editor's changes" : (a.Rounds > 0 ? "with your latest changes" : "as you wrote it");
             if (!Dialogs.Ask(this, $"Publish \"{a.Title}\" {how}?\r\n\r\nThis emails it to your publisher, {settings.PublisherEmail}, as a Word file.", "Publish", "Not yet")) return;
             try
@@ -553,6 +594,171 @@ namespace CarryOnEditor
             }
             if (last != null) { currentId = last.Id; showingOriginal = false; Reload(); Show(last); }
             if (problems.Count > 0) Dialogs.Info(this, string.Join("\r\n\r\n", problems));
+        }
+
+        // ---------------------------------------------------------------- ideas
+
+        void SetMode(string m)
+        {
+            SaveCurrent();
+            mode = m == "ideas" ? "ideas" : "articles";
+            bool ideas = mode == "ideas";
+            if (settings.LastTab != mode) { settings.LastTab = mode; try { settings.Save(); } catch { } }
+            list.Visible = !ideas; ideaList.Visible = ideas;
+            main.Visible = !ideas; ideaView.Visible = ideas;
+            (ideas ? (Control)ideaView : main).BringToFront();
+            Look.Retext(newBtn, ideas ? "+  New idea" : "+  New article", 426);
+            sideHeading.Text = ideas ? "BY PUBLISH DATE" : "YOUR ARTICLES";
+            addBtn.Visible = !ideas;
+            StyleTabs();
+            if (ideas)
+            {
+                ReloadIdeas();
+                var cur = IdeaStore.Get(ideaView.CurrentId);
+                if (cur != null) ideaView.Open(cur);
+                else
+                {
+                    if (ideaList.Items.Count > 0) ideaList.Items[0].Selected = true;
+                    else ShowNoIdeas();
+                }
+            }
+        }
+
+        void StyleTabs()
+        {
+            int ideas = IdeaStore.All().Count(i => string.IsNullOrEmpty(i.ArticleId)), articles = list.Items.Count;
+            tabIdeas.Text = $"Ideas ({ideas})"; tabArticles.Text = $"Articles ({articles})";
+            foreach (var (b, on) in new[] { (tabIdeas, mode == "ideas"), (tabArticles, mode != "ideas") })
+            {
+                b.BackColor = on ? Color.White : Color.FromArgb(229, 231, 235);
+                b.ForeColor = on ? Look.Text : Look.Muted;
+                b.Invalidate();
+            }
+        }
+
+        string ideasKey = "";
+
+        void ReloadIdeas()
+        {
+            var all = IdeaStore.All();
+            var key = string.Join("|", all.Select(i => i.Id + i.Modified));
+            StyleTabs();
+            if (key == ideasKey && ideaList.Items.Count == all.Count) { ideaList.Invalidate(); return; }
+            if (ideaList.Items.Count == all.Count && all.Select(i => i.Id).SequenceEqual(ideaList.Items.Cast<ListViewItem>().Select(it => (string)it.Tag)))
+            {
+                ideasKey = key;
+                for (int k = 0; k < all.Count; k++) if (ideaList.Items[k].Text != all[k].ShownTitle) ideaList.Items[k].Text = all[k].ShownTitle;
+                ideaList.Invalidate();
+                return;
+            }
+            ideasKey = key;
+            ideaList.BeginUpdate();
+            ideaList.Items.Clear();
+            foreach (var i in all)
+            {
+                var item = new ListViewItem(i.ShownTitle) { Tag = i.Id };
+                ideaList.Items.Add(item);
+                if (i.Id == ideaView.CurrentId) item.Selected = true;
+            }
+            ideaList.EndUpdate();
+        }
+
+        Font ideaBold, ideaSmall, ideaChip;
+
+        void DrawIdeaRow(object sender, DrawListViewSubItemEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var bg = new SolidBrush(Look.Side)) g.FillRectangle(bg, e.Bounds);
+            var idea = IdeaStore.Get((string)e.Item.Tag);
+            if (idea == null) return;
+            var r = new RectangleF(e.Bounds.X + 2, e.Bounds.Y + 3, e.Bounds.Width - 6, e.Bounds.Height - 6);
+            bool sel = e.Item.Selected;
+            if (sel) using (var path = Round.Path(r, 12)) using (var b = new SolidBrush(Look.Selected)) g.FillPath(b, path);
+            if (sel) using (var bar = Round.Path(new RectangleF(r.X + 4, r.Y + 12, 5, r.Height - 24), 2.5f)) using (var b = new SolidBrush(Look.Accent)) g.FillPath(b, bar);
+            ideaBold = ideaBold ?? new Font("Segoe UI", 16f, FontStyle.Bold); ideaSmall = ideaSmall ?? new Font("Segoe UI", 14f); ideaChip = ideaChip ?? new Font("Segoe UI Semibold", 12f);
+            bool done = !string.IsNullOrEmpty(idea.ArticleId);
+            var titleColor = done ? Look.Muted : idea.Title.Length > 0 ? Look.Text : Look.Muted;
+            TextRenderer.DrawText(g, idea.ShownTitle, sel ? ideaBold : ideaList.Font, new Rectangle(e.Bounds.X + 20, e.Bounds.Y + 8, e.Bounds.Width - 30, 36), titleColor, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            var dueText = idea.Due == null ? "No date yet" : Idea.DueText(idea.Due);
+            TextRenderer.DrawText(g, dueText, ideaSmall, new Point(e.Bounds.X + 20, e.Bounds.Y + 52), !done && Idea.Soon(idea.Due) ? Color.FromArgb(180, 83, 9) : Look.Muted);
+            var step = done ? "Article" : idea.Step;
+            var size = TextRenderer.MeasureText(step, ideaChip);
+            var chip = new RectangleF(e.Bounds.Right - size.Width - 34, e.Bounds.Y + 50, size.Width + 22, 30);
+            var (fill, ink) = step == "Outline" || step == "Draft" ? (Color.FromArgb(254, 243, 199), Color.FromArgb(146, 64, 14)) : step == "Questions" || step == "Title" ? (Color.FromArgb(224, 231, 255), Color.FromArgb(55, 48, 163)) : step == "Article" ? (Color.FromArgb(220, 252, 231), Color.FromArgb(22, 101, 52)) : (Color.FromArgb(229, 231, 235), Color.FromArgb(55, 65, 81));
+            if (sel) fill = Color.White;
+            using (var path = Round.Path(chip, 15)) using (var b = new SolidBrush(fill)) g.FillPath(b, path);
+            TextRenderer.DrawText(g, step, ideaChip, Rectangle.Round(chip), ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        }
+
+        void OpenIdea(string id)
+        {
+            var i = IdeaStore.Get(id);
+            if (i == null) return;
+            if (id == ideaView.CurrentId) return;
+            ideaView.Open(i);
+        }
+
+        void NewIdea()
+        {
+            var i = IdeaStore.Create(DateTime.Today.AddDays(7).ToString("yyyy-MM-dd"));
+            ideasKey = ""; ReloadIdeas();
+            foreach (ListViewItem it in ideaList.Items) it.Selected = (string)it.Tag == i.Id;
+            ideaView.Open(i, 0);
+        }
+
+        void ShowNoIdeas() => ideaView.ShowNothing();
+
+        void DeleteIdea()
+        {
+            var i = IdeaStore.Get(ideaView.CurrentId); if (i == null) return;
+            if (!Dialogs.Ask(this, $"Delete the idea \"{i.ShownTitle}\"?\r\n\r\nIt goes to the Deleted folder in {Store.DataDir}, in case you need it back." + (string.IsNullOrEmpty(i.ArticleId) ? "" : " The article made from it stays."), "Delete", "Keep it")) return;
+            IdeaStore.Delete(i.Id);
+            ideasKey = ""; ReloadIdeas();
+            if (ideaList.Items.Count > 0) ideaList.Items[0].Selected = true; else { ShowNoIdeas(); }
+        }
+
+        void OpenAndSelect(string id)
+        {
+            foreach (ListViewItem it in list.Items) it.Selected = (string)it.Tag == id;
+            if (currentId != id) Open(id);
+        }
+
+        void ShowPlan()
+        {
+            var a = Current(); if (a == null) return;
+            var i = IdeaStore.Get(a.IdeaId); if (i == null) { planLink.Visible = false; return; }
+            new PlanForm(i, () => ideasKey = "").Show(this);
+        }
+
+        // Things to settle before an article that came from an idea goes to the publisher.
+        bool ChecksBeforePublish(Article a)
+        {
+            var gaps = Planner.Gaps(a.PublishText);
+            if (gaps.Count > 0 && !Dialogs.Ask(this, $"This article still has {(gaps.Count == 1 ? "a gap" : gaps.Count + " gaps")} in [brackets] to fill in, like {gaps[0]}.\r\n\r\nPublish anyway?", "Publish anyway", "Not yet")) return false;
+            var i = IdeaStore.Get(a.IdeaId);
+            if (i == null) return true;
+            var unchecked_ = i.Facts.Where(f => f.Use && !f.Checked).ToList();
+            if (unchecked_.Count > 0 && !Dialogs.Ask(this, $"{(unchecked_.Count == 1 ? "One fact you chose hasn't" : unchecked_.Count + " facts you chose haven't")} been checked yet, like: {unchecked_[0].Text}\r\n\r\nYou can tick them off under See my plan. Publish anyway?", "Publish anyway", "Not yet")) return false;
+            if (i.FriendStory && !i.FriendOk)
+            {
+                if (!Dialogs.Ask(this, "This story is mostly about a friend. Are they OK with it running in the paper?", "Yes, they're OK", "Not yet")) return false;
+                i.FriendOk = true; IdeaStore.Save(i);
+            }
+            return true;
+        }
+
+        void CheckReminders()
+        {
+            Task.Run(() => { try { return Reminders.Due(); } catch (Exception ex) { App.Log("Reminder check failed: " + ex.Message); return new List<string>(); } })
+                .ContinueWith(t => { try { BeginInvoke((Action)(() =>
+                {
+                    if (t.Result.Count == 0) return;
+                    if (tray == null) tray = new NotifyIcon { Icon = Look.AppIcon ?? SystemIcons.Information, Text = App.Name };
+                    Reminders.Show(t.Result, tray);
+                    barMsg.Text = t.Result[0];
+                    ideasKey = ""; ReloadIdeas();
+                })); } catch { } });
         }
 
         void DeleteCurrent()
