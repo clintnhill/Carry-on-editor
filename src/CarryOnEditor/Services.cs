@@ -124,6 +124,90 @@ namespace CarryOnEditor
         static bool Has(string text, string name) =>
             Regex.IsMatch(text, @"(?<![A-Za-z])" + Regex.Escape(name) + @"(?![A-Za-z])");
 
+        static int Count(string text, string word) =>
+            Regex.Matches(App.Unix(text ?? "").Replace('\u2019', '\''), @"(?<![A-Za-z])" + Regex.Escape(word) + @"(?![A-Za-z])").Count;
+
+        static HashSet<string> Words(string p) =>
+            new HashSet<string>(Regex.Matches((p ?? "").ToLowerInvariant().Replace('\u2019', '\''), @"[a-z']{3,}").Cast<Match>().Select(m => m.Value));
+
+        // The editor must not slip in the writer's own name, or a name he didn't write. Finds each edited paragraph
+        // that has one of those more times than his matching paragraph, and puts his paragraph back as he wrote it.
+        // Returns the text, the names it caught and how many of his paragraphs it put back.
+        public static (string text, List<string> added, int restored) KeepOutAdded(string original, string edited, string writer)
+        {
+            var mine = Spacing.Paragraphs(original);
+            var theirs = Spacing.Paragraphs(edited);
+            var none = (edited, new List<string>(), 0);
+            if (mine.Length == 0 || theirs.Length == 0) return none;
+
+            var watch = new HashSet<string>(StringComparer.Ordinal);
+            var shown = new Dictionary<string, string>(StringComparer.Ordinal);   // word -> the name to show him
+            foreach (var w in Regex.Split((writer ?? "").Trim(), @"\s+"))
+            {
+                var t = w.Trim(',', '.', '"');
+                if (t.Length >= 2 && char.IsUpper(t[0])) watch.Add(t);
+            }
+            var orig = App.Unix(original).Replace('\u2019', '\'');
+            foreach (var n in Find(edited))
+            {
+                if (Closest(n, original).Length > 0) continue;   // a respelling (like a fix from his Names list), not a new name
+                foreach (var w in n.Split(' '))
+                {
+                    var b = Regex.Replace(w, "'s$", "");
+                    if (b.Length < 2 || !char.IsUpper(b[0]) || NotNames.Contains(b) || Common.Contains(b)) continue;
+                    if (Regex.IsMatch(orig, @"(?<![A-Za-z])" + Regex.Escape(b) + @"(?![A-Za-z])", RegexOptions.IgnoreCase)) continue;
+                    watch.Add(b);
+                    if (!shown.ContainsKey(b)) shown[b] = Regex.Replace(n, "'s$", "");
+                }
+            }
+            if (watch.Count == 0) return none;
+
+            // Match each edited paragraph to the paragraph of his it came from (most shared words).
+            var mineWords = mine.Select(Words).ToArray();
+            var map = new int[theirs.Length];
+            for (int i = 0; i < theirs.Length; i++)
+            {
+                if (Spacing.IsHeading(theirs[i]))
+                {
+                    // A title, byline or sign-off only counts as his if he wrote that same line.
+                    var line = Regex.Replace(theirs[i], @"\s+", " ").Trim();
+                    map[i] = Array.FindIndex(mine, m => string.Equals(Regex.Replace(m, @"\s+", " ").Trim(), line, StringComparison.OrdinalIgnoreCase));
+                    continue;
+                }
+                var tw = Words(theirs[i]);
+                int best = -1; double bestScore = 0;
+                for (int j = 0; j < mine.Length; j++)
+                {
+                    if (tw.Count == 0) break;
+                    double score = (double)tw.Count(x => mineWords[j].Contains(x)) / tw.Count;
+                    if (score > bestScore) { bestScore = score; best = j; }
+                }
+                map[i] = bestScore >= 0.3 ? best : -1;
+            }
+
+            var output = new List<string>();
+            var caught = new List<string>();
+            var restored = new HashSet<int>();
+            int dropped = 0;
+            for (int i = 0; i < theirs.Length;)
+            {
+                int k = i;
+                while (k + 1 < theirs.Length && map[k + 1] == map[i] && map[i] >= 0) k++;
+                var group = theirs.Skip(i).Take(k - i + 1).ToList();
+                var groupText = string.Join("\n", group);
+                int j = map[i];
+                var extra = watch.Where(w => Count(groupText, w) > (j >= 0 ? Count(mine[j], w) : 0)).ToList();
+                if (extra.Count == 0) output.AddRange(group);
+                else if (j >= 0 && !restored.Contains(j)) { output.Add(mine[j].Trim()); restored.Add(j); caught.AddRange(extra); }
+                else if (j >= 0) caught.AddRange(extra);   // his paragraph is already back once
+                else if (group.All(Spacing.IsHeading)) { caught.AddRange(extra); dropped++; }   // a short line he never wrote, like an added sign-off: leave it out
+                else output.AddRange(group);
+                i = k + 1;
+            }
+            if (caught.Count == 0) return none;
+            return (Spacing.Tidy(string.Join("\n", output)), caught.Select(w => shown.TryGetValue(w, out var full) ? full : w).Distinct().OrderBy(x => x).ToList(), restored.Count + dropped);
+        }
+
         public class Flag
         {
             public string Mine;     // how the writer spelled it
@@ -218,6 +302,7 @@ namespace CarryOnEditor
     public class EditResult
     {
         public bool Ok; public string Message = ""; public bool Offline; public string Edited = ""; public string Note = ""; public string Limit = "";
+        public bool FellBack; public string Model = ""; public List<string> NamesKeptOut = new List<string>();
         public static EditResult Fail(string msg, string limit = "", bool offline = false) => new EditResult { Message = msg, Limit = limit, Offline = offline };
     }
 
@@ -240,6 +325,9 @@ namespace CarryOnEditor
             if (voice.Length == 0) voice = App.ReadText(App.VoiceDefaultPath).Trim();
             var ins = Instructions(s).Replace("{Names}", namesBlock).Replace("{VoiceGuide}", voice).Replace("{Title}", title).Replace("{Writer}", s.WriterName);
             ins = Regex.Replace(App.Unix(ins), @"\n{3,}", "\n\n");
+            ins += "\n\nWho is talking: the article is in the writer's own first person (\"I\", \"me\", \"my\", \"we\"). Keep it that way. Never add the writer's name"
+                + (s.WriterName != "the writer" ? " (" + s.WriterName + ")" : "")
+                + " anywhere it isn't already in the article, never turn \"I\" into his name, and never write about him in the third person. Don't add any other name of a person or place that isn't already in the article either. The voice guide only describes how he writes; nothing from it goes into the article.";
             if (!string.IsNullOrWhiteSpace(message))
                 ins += "\n\nThe writer's overall message for this article: \"" + message.Trim() + "\". Don't rewrite anything to make it fit. In your notes for the writer, add one line saying whether the article lands that message.";
             return ins + "\n\n----- ARTICLE -----\n\n" + App.Unix(Spacing.Tidy(text)).Trim();
@@ -266,16 +354,51 @@ namespace CarryOnEditor
             }
         }
 
+        // Builds the request body. Gemini 3 models get "thinking" turned on, so they work the edit through first.
+        internal static string Payload(string model, string prompt, bool think, bool json = false, bool search = false)
+        {
+            var payload = new Dictionary<string, object>
+            {
+                ["contents"] = new object[] { new Dictionary<string, object> { ["role"] = "user", ["parts"] = new object[] { new Dictionary<string, object> { ["text"] = prompt } } } }
+            };
+            var gen = new Dictionary<string, object>();
+            if (json) gen["responseMimeType"] = "application/json";
+            if (think && (model ?? "").StartsWith("gemini-3")) gen["thinkingConfig"] = new Dictionary<string, object> { ["thinkingLevel"] = "medium" };
+            if (gen.Count > 0) payload["generationConfig"] = gen;
+            if (search) payload["tools"] = new object[] { new Dictionary<string, object> { ["google_search"] = new Dictionary<string, object>() } };
+            return new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(payload);
+        }
+
+        // One call to a model. If the model won't take the thinking setting, it asks once more without it.
+        internal static (int status, string body, string error) Ask(Settings s, string model, string prompt, bool think, bool json = false, bool search = false)
+        {
+            var r = Post($"{Base}/{model}:generateContent", s.Key, Payload(model, prompt, think, json, search));
+            if (r.status == 400 && think && model.StartsWith("gemini-3") && Regex.IsMatch(r.body ?? "", "thinking", RegexOptions.IgnoreCase))
+            {
+                App.Log($"{model} wouldn't take the thinking setting; asking without it.");
+                r = Post($"{Base}/{model}:generateContent", s.Key, Payload(model, prompt, false, json, search));
+            }
+            return r;
+        }
+
+        // Worth trying the fallback model: the model is gone, used up, refused the request, or Google is overloaded.
+        internal static bool TryFallback(int status, string body) =>
+            status == 404 || status == 429 || status == 400 || status >= 500 || (body ?? "").Contains("RESOURCE_EXHAUSTED");
+
         public static EditResult Edit(Settings s, string title, string text, string message = "")
         {
             if (!s.IsSetUp) return EditResult.Fail("There's no Gemini key set up yet. Open Settings to add it." + s.HelpLine);
-            var payload = new Dictionary<string, object>
+            var prompt = BuildRequest(s, title, text, message);
+            var model = string.IsNullOrWhiteSpace(s.Model) ? Models.EditDefault : s.Model.Trim();
+            var fallback = string.IsNullOrWhiteSpace(s.FallbackModel) ? Models.FallbackDefault : s.FallbackModel.Trim();
+            var (status, body, error) = Ask(s, model, prompt, think: true);
+            bool fellBack = false;
+            if (status != 200 && status != 0 && model != fallback && TryFallback(status, body) && !(status == 400 && body.Contains("API_KEY")))
             {
-                ["contents"] = new object[] { new Dictionary<string, object> { ["role"] = "user", ["parts"] = new object[] { new Dictionary<string, object> { ["text"] = BuildRequest(s, title, text, message) } } } }
-            };
-            var json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(payload);
-            var (status, body, error) = Post($"{Base}/{s.Model}:generateContent", s.Key, json);
-            var js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                App.Log($"Polish It: {model} gave {status} {Truncate(body, 300)}; using {fallback} instead.");
+                (status, body, error) = Ask(s, fallback, prompt, think: true);
+                fellBack = true; model = fallback;
+            }
             if (status != 200)
             {
                 App.Log($"Gemini error {status}: {error} {Truncate(body, 600)}");
@@ -286,13 +409,24 @@ namespace CarryOnEditor
                     return EditResult.Fail("Google's free plan asked to slow down. It will try again in a few minutes by itself.", "minute");
                 }
                 if (status == 401 || status == 403 || body.Contains("API_KEY")) return EditResult.Fail("Google didn't accept the editing key. Check it in Settings." + s.HelpLine);
-                if (status == 404) return EditResult.Fail($"Google says the editing model ({s.Model}) isn't available any more. Pick a newer one in Settings." + s.HelpLine);
+                if (status == 404) return EditResult.Fail($"Google says the editing model ({model}) isn't available any more. Pick another one in Settings." + s.HelpLine);
                 if (status >= 500) return EditResult.Fail("The editor is busy right now. It will try again in a few minutes by itself.", "minute");
                 return EditResult.Fail($"Gemini couldn't edit this one ({status})." + s.HelpLine);
             }
             var result = Parse(body);
-            if (result.Ok) result.Edited = Spacing.RestoreEnds(text, result.Edited);
-            if (result.Ok) App.Log($"Edited OK with {s.Model}, {App.WordCount(text)} words.");
+            if (!result.Ok) return result;
+            result.Model = model; result.FellBack = fellBack;
+            result.Edited = Spacing.RestoreEnds(text, result.Edited);
+            // Puts his own wording back anywhere the editor slipped in his name, or a name he didn't write.
+            var (kept, added, paras) = Names.KeepOutAdded(text, result.Edited, s.SenderName);
+            if (paras > 0)
+            {
+                result.Edited = kept; result.NamesKeptOut = added;
+                result.Note = result.Note.TrimEnd() + $"\n- The editor added {string.Join(", ", added)} where you hadn't written it, so I put back your own wording there ({(paras == 1 ? "1 spot" : paras + " spots")}).";
+                App.Log($"Kept out added names ({string.Join(", ", added)}) in {paras} paragraph(s).");
+            }
+            if (fellBack) result.Note = result.Note.TrimEnd() + "\n- Your smarter editor wasn't available just now (its free allowance may be used up for today), so the quicker editor did this one.";
+            App.Log($"Edited OK with {model}, {App.WordCount(text)} words.");
             return result;
         }
 

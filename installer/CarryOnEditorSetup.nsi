@@ -17,7 +17,7 @@ Unicode true
 !include "FileFunc.nsh"
 
 !define APPNAME "Carry-on Editor"
-!define APPVER "3.4.1"
+!define APPVER "3.5.0"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\CarryOnEditor"
 !define OLDUNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ArticleEditor"
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"

@@ -217,16 +217,10 @@ namespace CarryOnEditor
 
         void CheckKey()
         {
-            try
-            {
-                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-                var req = (HttpWebRequest)WebRequest.Create($"https://generativelanguage.googleapis.com/v1beta/models/{s.Model}");
-                req.Headers["x-goog-api-key"] = key.Text.Trim(); req.Timeout = 30000;
-                using (req.GetResponse()) { }
-                Dialogs.Info(this, "Google accepted the key.");
-            }
-            catch (WebException ex) when (ex.Response is HttpWebResponse) { Dialogs.Info(this, "Google didn't accept that key. Copy it again from AI Studio and paste it here."); }
-            catch (Exception ex) { Dialogs.Info(this, "I couldn't reach Google to check it. Are you online? (" + ex.Message + ")"); }
+            var found = Models.Fetch(key.Text.Trim(), out var problem);
+            if (found == null) { Dialogs.Info(this, problem.StartsWith("Google didn't") ? "Google didn't accept that key. Copy it again from AI Studio and paste it here." : problem); return; }
+            s.AvailableModels = found;
+            Dialogs.Info(this, "Google accepted the key.");
         }
 
         // ----------------------------------------------------------- moving between pages

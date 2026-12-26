@@ -318,17 +318,8 @@ Ground rules:
         static Reply Call(Settings s, string model, string prompt, bool json, bool search = false, bool think = false)
         {
             if (!s.IsSetUp) return new Reply { Problem = "There's no Gemini key set up yet. Open Settings to add it." + s.HelpLine };
-            var payload = new Dictionary<string, object>
-            {
-                ["contents"] = new object[] { new Dictionary<string, object> { ["role"] = "user", ["parts"] = new object[] { new Dictionary<string, object> { ["text"] = prompt } } } }
-            };
-            var gen = new Dictionary<string, object>();
-            if (json) gen["responseMimeType"] = "application/json";
-            if (think && model.StartsWith("gemini-3")) gen["thinkingConfig"] = new Dictionary<string, object> { ["thinkingLevel"] = "medium" };
-            if (gen.Count > 0) payload["generationConfig"] = gen;
-            if (search) payload["tools"] = new object[] { new Dictionary<string, object> { ["google_search"] = new Dictionary<string, object>() } };
             var js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-            var (status, body, error) = Gemini.Post($"{Gemini.Base}/{model}:generateContent", s.Key, js.Serialize(payload));
+            var (status, body, error) = Gemini.Ask(s, model, prompt, think, json, search);
             if (status != 200)
             {
                 App.Log($"Planner {model} error {status}: {error} {Gemini.Truncate(body, 600)}");
@@ -369,11 +360,12 @@ Ground rules:
         // isn't available or its free allowance (about 20 a day) is used up.
         static Reply Smart(Settings s, string prompt, bool json)
         {
-            var model = string.IsNullOrWhiteSpace(s.PlannerModel) ? s.Model : s.PlannerModel.Trim();
+            var model = string.IsNullOrWhiteSpace(s.PlannerModel) ? Models.IdeasDefault : s.PlannerModel.Trim();
+            var fallback = string.IsNullOrWhiteSpace(s.FallbackModel) ? Models.FallbackDefault : s.FallbackModel.Trim();
             var r = Call(s, model, prompt, json, think: true);
-            if (r.Ok || r.Offline || model == s.Model || !(r.Status == 404 || r.Status == 429 || r.Status == 400)) return r;
-            App.Log($"Ideas model {model} gave {r.Status}; using {s.Model} instead.");
-            var again = Call(s, s.Model, prompt, json);
+            if (r.Ok || r.Offline || model == fallback || !(r.Status == 404 || r.Status == 429 || r.Status == 400 || r.Status >= 500)) return r;
+            App.Log($"Ideas model {model} gave {r.Status}; using {fallback} instead.");
+            var again = Call(s, fallback, prompt, json, think: true);
             again.FellBack = again.Ok;
             return again;
         }

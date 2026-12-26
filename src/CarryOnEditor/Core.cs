@@ -159,8 +159,11 @@ namespace CarryOnEditor
 
     public class Settings
     {
-        public string Model { get; set; } = "gemini-3.5-flash-lite";
-        public string PlannerModel { get; set; } = "gemini-3.8-flash";   // the smarter model for ideas (questions, titles, outline, rough draft)
+        public string Model { get; set; } = Models.EditDefault;          // Polish It
+        public string PlannerModel { get; set; } = Models.IdeasDefault;  // the model for ideas (questions, titles, outline, rough draft)
+        public string FallbackModel { get; set; } = Models.FallbackDefault;  // used when the one above is used up for the day or unavailable
+        public List<string> AvailableModels { get; set; } = new List<string>();  // what Google said his key can use, last time it was asked
+        public int ModelsVersion { get; set; } = 0;
         public string GeminiKey { get; set; } = "";          // DPAPI, this Windows user only
         public string SenderName { get; set; } = "";
         public string PublisherName { get; set; } = "";
@@ -206,6 +209,14 @@ namespace CarryOnEditor
                 catch (Exception ex) { App.Log("settings.json unreadable: " + ex.Message); }
                 if (s == null) { s = new Settings(); s.ImportOldVersion(); s.Save(); }
                 if (App.Unix(s.EmailBody).Trim() == App.Unix(OldEmailBody).Trim()) { s.EmailBody = DefaultEmailBody; s.Save(); }
+                // 3.5: Polish It moves to the smarter model, with the old one as the fallback.
+                if (s.ModelsVersion < 1)
+                {
+                    if (string.IsNullOrWhiteSpace(s.Model) || s.Model.Trim() == "gemini-3.5-flash-lite") s.Model = Models.EditDefault;
+                    if (string.IsNullOrWhiteSpace(s.FallbackModel)) s.FallbackModel = Models.FallbackDefault;
+                    if (s.AvailableModels == null) s.AvailableModels = new List<string>();
+                    s.ModelsVersion = 1; s.Save();
+                }
                 return s;
             }
         }

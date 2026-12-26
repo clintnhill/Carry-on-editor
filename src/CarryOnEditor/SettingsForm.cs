@@ -3,6 +3,8 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
+using System.Collections.Generic;
 using System.Net;
 using System.Windows.Forms;
 
@@ -13,8 +15,9 @@ namespace CarryOnEditor
         readonly Settings s;
         public bool WantsWizard;
         readonly TabControl tabs = new TabControl();
-        TextBox key, name, pubName, pubEmail, folder, model, ideasModel, help, smtpFrom, smtpHost, smtpPort, smtpUser, smtpPass;
-        ComboBox mailMode;
+        TextBox key, name, pubName, pubEmail, folder, help, smtpFrom, smtpHost, smtpPort, smtpUser, smtpPass;
+        ComboBox mailMode, model, ideasModel;
+        Label modelNote;
         CheckBox bccMe, reviewEmail;
         TextBox instructions, voice, names, paper, subject, emailBody;
         Panel smtpPanel;
@@ -53,6 +56,67 @@ namespace CarryOnEditor
             Round.Frame(t, 10);
             y += 54;
             return t;
+        }
+
+        class Choice
+        {
+            public Models.Info Info; public bool Recommended;
+            public override string ToString() => Models.Label(Info) + (Recommended ? "  (recommended)" : "");
+        }
+
+        ComboBox ModelBox(Control parent, string label, ref int y)
+        {
+            parent.Controls.Add(new Label { Text = label, Location = new Point(24, y + 6), AutoSize = true, ForeColor = Look.Text });
+            var c = new ComboBox { Location = new Point(330, y), Width = 820, DropDownStyle = ComboBoxStyle.DropDownList, MaxDropDownItems = 14 };
+            parent.Controls.Add(c);
+            y += 58;
+            return c;
+        }
+
+        static string Chosen(ComboBox c, string current) => c.SelectedItem is Choice ch ? ch.Info.Id : current;
+
+        void FillModels(List<string> ids, string note)
+        {
+            void Fill(ComboBox c, string current, string recommended)
+            {
+                var keep = c.Items.Count > 0 ? Chosen(c, current) : current;
+                c.BeginUpdate(); c.Items.Clear();
+                foreach (var m in Models.Choices(ids, keep))
+                    c.Items.Add(new Choice { Info = m, Recommended = m.Id == recommended });
+                for (int i = 0; i < c.Items.Count; i++) if (((Choice)c.Items[i]).Info.Id.Equals(keep, StringComparison.OrdinalIgnoreCase)) c.SelectedIndex = i;
+                c.EndUpdate();
+            }
+            Fill(model, s.Model, Models.EditDefault);
+            Fill(ideasModel, s.PlannerModel, Models.IdeasDefault);
+            modelNote.Text = note + " Smartest are at the top. Smarts and cost are rough guides from Google's own model tiers and price list ("
+                + Models.AsOf + "), and $ is cheapest. On a free key, a model with no free plan won't work, so the app uses "
+                + Models.Pretty(string.IsNullOrWhiteSpace(s.FallbackModel) ? Models.FallbackDefault : s.FallbackModel) + " instead. Polish It and ideas share each model's free daily allowance.";
+        }
+
+        // Asks Google in the background, so the window never waits on the internet.
+        void AskGoogleForModels(string apiKey, bool tellMe)
+        {
+            if (string.IsNullOrWhiteSpace(apiKey)) { if (tellMe) Dialogs.Info(this, "Put in the Gemini key first."); return; }
+            if (tellMe) modelNote.Text = "Asking Google which models your key can use...";
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                var found = Models.Fetch(apiKey, out var problem);
+                if (IsDisposed) return;
+                try
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        if (IsDisposed) return;
+                        if (found != null && found.Count > 0)
+                        {
+                            s.AvailableModels = found;
+                            FillModels(found, $"Google says your key can use these {found.Count} models (checked just now).");
+                        }
+                        else if (tellMe) FillModels(s.AvailableModels != null && s.AvailableModels.Count > 0 ? s.AvailableModels : Models.BuiltIn.ToList(), "I couldn't ask Google just now (" + (found == null ? problem : "it listed none") + "), so this is the list from before.");
+                    }));
+                }
+                catch (InvalidOperationException) { }
+            });
         }
 
         TabPage SetupTab()
@@ -126,8 +190,16 @@ namespace CarryOnEditor
             var drive = Look.MakeButton("Use Google Drive", "", 220); drive.Height = 46; drive.Font = Look.Small; drive.Location = new Point(330, y - 4);
             drive.Click += (o, e) => folder.Text = Store.DriveDefault;
             page.Controls.Add(drive); y += 60;
-            model = Field(page, "Editing model", ref y, s.Model, false, 420);
-            ideasModel = Field(page, "Model for ideas", ref y, s.PlannerModel, false, 420);
+            model = ModelBox(page, "Model for Polish It", ref y);
+            ideasModel = ModelBox(page, "Model for ideas", ref y);
+            var refresh = Look.MakeButton("Check which models I can use", "", 360); refresh.Height = 46; refresh.Font = Look.Small; refresh.Location = new Point(330, y - 4);
+            refresh.Click += (o, e) => AskGoogleForModels(key.Text.Trim(), true);
+            page.Controls.Add(refresh); y += 54;
+            modelNote = new Label { Location = new Point(24, y), Size = new Size(1100, 96), ForeColor = Look.Muted, Font = Look.Small };
+            page.Controls.Add(modelNote); y += 104;
+            FillModels(s.AvailableModels != null && s.AvailableModels.Count > 0 ? s.AvailableModels : Models.BuiltIn.ToList(),
+                s.AvailableModels != null && s.AvailableModels.Count > 0 ? "This is the list of models Google said your key can use." : "This is the built-in list. Click the button above to ask Google which ones your key can use.");
+            Shown += (o, e) => { if (s.IsSetUp) AskGoogleForModels(s.Key, false); };
             help = Field(page, "Who to call for help", ref y, s.HelpContact);
             page.Controls.Add(new Label { Text = "Version " + App.VersionText, Location = new Point(24, y + 10), AutoSize = true, ForeColor = Look.Muted, Font = Look.Small });
             var walk = Look.MakeButton("Walk me through setup", "", 280); walk.Height = 46; walk.Font = Look.Small; walk.Location = new Point(584, y);
@@ -225,7 +297,7 @@ namespace CarryOnEditor
             try
             {
                 ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-                var req = (HttpWebRequest)WebRequest.Create($"https://generativelanguage.googleapis.com/v1beta/models/{model.Text.Trim()}");
+                var req = (HttpWebRequest)WebRequest.Create($"https://generativelanguage.googleapis.com/v1beta/models/{Chosen(model, s.Model)}");
                 req.Headers["x-goog-api-key"] = key.Text.Trim(); req.Timeout = 30000;
                 using (req.GetResponse()) { }
                 Dialogs.Info(this, "Google accepted the key. You're all set to send articles to the editor.");
@@ -253,8 +325,8 @@ namespace CarryOnEditor
             s.EmailMode = mailMode.SelectedIndex == 1 ? "outlook" : mailMode.SelectedIndex == 2 ? "smtp" : "manual";
             s.SmtpFrom = smtpFrom.Text.Trim(); s.SmtpHost = smtpHost.Text.Trim(); s.SmtpPort = port; s.SmtpUser = smtpUser.Text.Trim();
             s.SmtpPassword = App.Protect(smtpPass.Text); s.SmtpBccMe = bccMe.Checked; s.ReviewEmail = reviewEmail.Checked;
-            s.Model = model.Text.Trim().Length > 0 ? model.Text.Trim() : "gemini-3.5-flash-lite";
-            s.PlannerModel = ideasModel.Text.Trim().Length > 0 ? ideasModel.Text.Trim() : "gemini-3.8-flash";
+            s.Model = Chosen(model, s.Model);
+            s.PlannerModel = Chosen(ideasModel, s.PlannerModel);
             s.HelpContact = help.Text.Trim();
             s.Paper = paper.Text.Trim(); s.EmailSubject = subject.Text.Trim().Length > 0 ? subject.Text.Trim() : "New article: {Title}";
             s.EmailBody = App.Unix(emailBody.Text).Trim().Length > 0 ? App.Unix(emailBody.Text).Trim() : Settings.DefaultEmailBody;
